@@ -435,6 +435,15 @@ def _upsert_odoo_conf_keys(container_name: str, updates: Dict[str, str]) -> Tupl
 def execute_odoo_disable_list_db(container_name: str, domain: str = "") -> Tuple[bool, str]:
     ok, msg = _upsert_odoo_conf_keys(container_name, {"list_db": "False", "proxy_mode": "True"})
     if ok and domain:
+        # Esperar hasta 14s a que Odoo termine de arrancar tras el reinicio antes de re-escanear
+        import urllib.request
+        for _ in range(7):
+            try:
+                req = urllib.request.Request(f"https://{domain}/web/login", method="HEAD")
+                with urllib.request.urlopen(req, timeout=2):
+                    break
+            except Exception:
+                time.sleep(2)
         targets = health_monitor.discover_monitored_targets()
         t_obj = next((t for t in targets if t["domain"] == domain), None)
         if t_obj:

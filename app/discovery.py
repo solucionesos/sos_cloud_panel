@@ -297,17 +297,31 @@ def parse_nginx_domain_mapping() -> Dict[str, Any]:
                             if not d.startswith("*.") and d.lower() not in all_domains:
                                 all_domains.append(d.lower())
 
-                ports: List[int] = []
-                for p_str in re.findall(r"proxy_pass\s+https?://[^:;/\s]+:(\d+)", block):
-                    p = int(p_str)
-                    if p not in ports:
-                        ports.append(p)
-                for up_ref in re.findall(r"proxy_pass\s+https?://([A-Za-z0-9_.\-]+)\s*[;/]", block):
-                    if up_ref in upstream_ports and upstream_ports[up_ref] not in ports:
-                        ports.append(upstream_ports[up_ref])
+                # Priorizar el proxy_pass dentro de 'location / { ... }' sobre /longpolling o /web/static/
+                loc_root_ports: List[int] = []
+                for loc_hdr, loc_body in _extract_nginx_blocks(block, "location"):
+                    if loc_hdr.strip() == "/":
+                        for p_str in re.findall(r"proxy_pass\s+https?://[^:;/\s]+:(\d+)", loc_body):
+                            p = int(p_str)
+                            if p not in loc_root_ports:
+                                loc_root_ports.append(p)
+                        for up_ref in re.findall(r"proxy_pass\s+https?://([A-Za-z0-9_.\-]+)\s*[;/]", loc_body):
+                            if up_ref in upstream_ports and upstream_ports[up_ref] not in loc_root_ports:
+                                loc_root_ports.append(upstream_ports[up_ref])
 
-                # Ignorar puerto secundario de longpolling 8072 si hay un puerto principal HTTP en el mismo server block
-                primary_ports = [p for p in ports if p != 8072] or ports
+                if loc_root_ports:
+                    primary_ports = loc_root_ports
+                else:
+                    ports: List[int] = []
+                    for p_str in re.findall(r"proxy_pass\s+https?://[^:;/\s]+:(\d+)", block):
+                        p = int(p_str)
+                        if p not in ports:
+                            ports.append(p)
+                    for up_ref in re.findall(r"proxy_pass\s+https?://([A-Za-z0-9_.\-]+)\s*[;/]", block):
+                        if up_ref in upstream_ports and upstream_ports[up_ref] not in ports:
+                            ports.append(upstream_ports[up_ref])
+                    # Ignorar puerto secundario de longpolling 8072 si hay un puerto principal HTTP en el mismo server block
+                    primary_ports = [p for p in ports if p != 8072] or ports
 
                 for port in primary_ports:
                     port_to_domains.setdefault(port, [])
