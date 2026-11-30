@@ -21,6 +21,7 @@ from discovery import (
     parse_nginx_domain_mapping,
 )
 from monitoring import get_system_metrics
+import rbac
 import scheduler
 import security_auth
 import storage
@@ -39,6 +40,7 @@ app = FastAPI(title="SOS Cloud Control Panel - Odoo.sh Style", lifespan=lifespan
 from danger import router as admin_actions_router  # noqa: E402
 from backups import router as backups_router  # noqa: E402
 import backup_routes  # noqa: E402
+import clients_routes  # noqa: E402
 import compliance_routes  # noqa: E402
 import guard_routes  # noqa: E402
 import health_routes  # noqa: E402
@@ -47,6 +49,7 @@ import remediation_routes  # noqa: E402
 app.include_router(admin_actions_router)
 app.include_router(backups_router)
 app.include_router(backup_routes.router)
+app.include_router(clients_routes.router)
 app.include_router(compliance_routes.router)
 app.include_router(guard_routes.router)
 app.include_router(security_auth.router)
@@ -89,16 +92,15 @@ async def login_submit(request: Request, username: str = Form(...), password: st
         )
 
     clean_user = username.strip()
-    user_ok = hmac.compare_digest(clean_user, PANEL_ADMIN_USER)
-    pass_ok = hmac.compare_digest(password, PANEL_ADMIN_PASSWORD)
-    if not (user_ok and pass_ok):
+    auth_user = security_auth.authenticate_credentials(clean_user, password)
+    if not auth_user:
         security_auth.record_login_failure(ip)
         audit.log_event(
             request,
             "auth.login",
             target=clean_user or "unknown",
             status="failed",
-            detail="Credenciales inválidas",
+            detail="Credenciales inválidas o usuario/cliente inactivo",
             username=clean_user or "unknown",
         )
         return templates.TemplateResponse(
@@ -107,16 +109,37 @@ async def login_submit(request: Request, username: str = Form(...), password: st
             status_code=401,
         )
 
-    if security_auth.is_totp_enabled():
-        preauth_token = security_auth.create_preauth_token(serializer, PANEL_ADMIN_USER, ip)
+    if auth_user.get("totp_enabled"):
+        preauth_token = security_auth.create_preauth_token(
+            serializer,
+            str(auth_user["username"]),
+            ip,
+            user_id=auth_user.get("id"),
+            role=str(auth_user["role"]),
+            client_id=auth_user.get("client_id"),
+        )
         return templates.TemplateResponse(
             "login.html",
             {"request": request, "error": None, "step": "2fa", "preauth_token": preauth_token},
         )
 
     security_auth.clear_login_failures(ip)
-    token, _sid = security_auth.issue_session_cookie_token(serializer, request, PANEL_ADMIN_USER)
-    audit.log_event(request, "auth.login", target=PANEL_ADMIN_USER, status="ok", detail="Sesión iniciada (clave maestra)", username=PANEL_ADMIN_USER)
+    token, _sid = security_auth.issue_session_cookie_token(
+        serializer,
+        request,
+        str(auth_user["username"]),
+        user_id=auth_user.get("id"),
+        role=str(auth_user["role"]),
+        client_id=auth_user.get("client_id"),
+    )
+    audit.log_event(
+        request,
+        "auth.login",
+        target=str(auth_user["username"]),
+        status="ok",
+        detail=f"Sesión iniciada ({auth_user['role']})",
+        username=str(auth_user["username"]),
+    )
     response = RedirectResponse(url="/", status_code=302)
     response.set_cookie(key=SESSION_COOKIE_NAME, value=token, httponly=True, max_age=86400 * 7, samesite="lax")
     return response
@@ -133,15 +156,20 @@ async def login_2fa_submit(request: Request, preauth_token: str = Form(...), tot
             status_code=429,
         )
 
-    verified_user = security_auth.verify_preauth_token(serializer, preauth_token, ip)
-    if not verified_user:
+    pre = security_auth.verify_preauth_token_payload(serializer, preauth_token, ip)
+    if not pre:
         return templates.TemplateResponse(
             "login.html",
             {"request": request, "error": "La ventana de verificación expiró. Ingrese sus credenciales nuevamente.", "step": "credentials"},
             status_code=401,
         )
 
-    ok_2fa, method = security_auth.verify_2fa_code(totp_code)
+    verified_user = str(pre["user"])
+    uid = pre.get("uid")
+    role = str(pre.get("role") or rbac.ROLE_SUPERADMIN)
+    cid = pre.get("cid")
+
+    ok_2fa, method = security_auth.verify_2fa_code(totp_code, user_id=uid)
     if not ok_2fa:
         security_auth.record_login_failure(ip)
         audit.log_event(request, "auth.login_2fa", target=verified_user, status="failed", detail="Código 2FA inválido", username=verified_user)
@@ -152,13 +180,20 @@ async def login_2fa_submit(request: Request, preauth_token: str = Form(...), tot
         )
 
     security_auth.clear_login_failures(ip)
-    token, _sid = security_auth.issue_session_cookie_token(serializer, request, verified_user)
+    token, _sid = security_auth.issue_session_cookie_token(
+        serializer,
+        request,
+        verified_user,
+        user_id=uid,
+        role=role,
+        client_id=cid,
+    )
     audit.log_event(
         request,
         "auth.login",
         target=verified_user,
         status="ok",
-        detail=f"Sesión iniciada con 2FA ({'código de respaldo' if method == 'backup' else 'TOTP'})",
+        detail=f"Sesión iniciada con 2FA ({'código de respaldo' if method == 'backup' else 'TOTP'} • {role})",
         username=verified_user,
     )
     response = RedirectResponse(url="/", status_code=302)
@@ -182,6 +217,15 @@ async def logout(request: Request):
 async def dashboard(request: Request):
     if not is_authenticated(request):
         return RedirectResponse(url="/login", status_code=302)
+    user = getattr(request.state, "user", None) or {}
+    if user.get("role") != rbac.ROLE_SUPERADMIN:
+        return templates.TemplateResponse(
+            "client_portal.html",
+            {
+                "request": request,
+                "user": user,
+            },
+        )
     nginx_map = parse_nginx_domain_mapping()
     containers = discover_odoo_containers(nginx_map["port_to_domains"])
     databases = discover_odoo_databases(nginx_map["db_to_domain"])
@@ -201,8 +245,8 @@ async def dashboard(request: Request):
 
 @app.get("/go/sso")
 async def go_sso(request: Request, db: str, base_url: str, uid: int = 2):
-    if not is_authenticated(request):
-        return RedirectResponse(url="/login", status_code=302)
+    # SSO 1-Clic estrictamente bloqueado para clientes (solo superadmin)
+    rbac.require_admin(request)
     if not SOS_SSO_SECRET:
         raise HTTPException(status_code=500, detail="SOS_SSO_SECRET no está configurado.")
     ts = int(time.time())
@@ -217,8 +261,7 @@ async def go_sso(request: Request, db: str, base_url: str, uid: int = 2):
 
 @app.post("/api/containers/{container_name}/restart")
 async def restart_container(request: Request, container_name: str):
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_admin(request)
     try:
         client = docker.from_env()
         container = client.containers.get(container_name)
@@ -232,8 +275,7 @@ async def restart_container(request: Request, container_name: str):
 
 @app.get("/api/containers/{container_name}/logs")
 async def container_logs(request: Request, container_name: str, tail: int = 120):
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_admin(request)
     try:
         client = docker.from_env()
         container = client.containers.get(container_name)
@@ -245,8 +287,7 @@ async def container_logs(request: Request, container_name: str, tail: int = 120)
 
 @app.get("/api/monitoring")
 def api_monitoring(request: Request, sort: str = "cpu", order: str = "desc", limit: int = 60):
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_admin(request)
     if sort not in ("cpu", "memory", "io"):
         sort = "cpu"
     if order not in ("asc", "desc"):
@@ -256,6 +297,5 @@ def api_monitoring(request: Request, sort: str = "cpu", order: str = "desc", lim
 
 @app.get("/api/containers/stats")
 def api_containers_stats(request: Request):
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_admin(request)
     return JSONResponse({"ok": True, "stats": get_containers_stats()})

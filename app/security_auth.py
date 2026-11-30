@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 import audit
+import rbac
 import scheduler
 import storage
 
@@ -61,7 +62,10 @@ def public_session_id(sid: str) -> str:
     return hashlib.sha256(sid.encode("utf-8")).hexdigest()[:16]
 
 
-def is_totp_enabled() -> bool:
+def is_totp_enabled(user_id: Optional[int] = None) -> bool:
+    if user_id is not None:
+        u = storage.get_panel_user_by_id(int(user_id))
+        return bool(u and u.get("totp_enabled") and u.get("totp_secret"))
     return storage.get_setting("totp_enabled", "0") == "1" and bool(storage.get_setting("totp_secret", ""))
 
 
@@ -70,13 +74,21 @@ def _hash_backup_code(raw_code: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-def verify_2fa_code(code: str) -> Tuple[bool, str]:
+def verify_2fa_code(code: str, user_id: Optional[int] = None) -> Tuple[bool, str]:
     """Verifica un código TOTP de 6 dígitos o un código de respaldo de emergencia.
-    Retorna (es_valido, metodo_usado: 'totp' | 'backup' | '').
+    Soporta tanto el admin maestro (user_id=None) como cualquier usuario en panel_users.
     """
-    secret = storage.get_setting("totp_secret", "")
-    if not secret:
-        return False, ""
+    if user_id is not None:
+        u = storage.get_panel_user_by_id(int(user_id))
+        if not u or not u.get("totp_enabled") or not u.get("totp_secret"):
+            return False, ""
+        secret = str(u["totp_secret"])
+        raw_hashes = str(u.get("totp_backup_hashes") or "[]")
+    else:
+        secret = storage.get_setting("totp_secret", "")
+        if not secret:
+            return False, ""
+        raw_hashes = storage.get_setting("totp_backup_hashes", "[]")
 
     cleaned = (code or "").strip().replace(" ", "").replace("-", "")
     if not cleaned:
@@ -88,7 +100,6 @@ def verify_2fa_code(code: str) -> Tuple[bool, str]:
             return True, "totp"
 
     # Verificar contra códigos de respaldo de un solo uso
-    raw_hashes = storage.get_setting("totp_backup_hashes", "[]")
     try:
         hashes: List[str] = json.loads(raw_hashes)
     except Exception:
@@ -103,17 +114,36 @@ def verify_2fa_code(code: str) -> Tuple[bool, str]:
 
     if matched_idx is not None:
         hashes.pop(matched_idx)
-        storage.set_setting("totp_backup_hashes", json.dumps(hashes))
+        new_hashes_json = json.dumps(hashes)
+        if user_id is not None:
+            storage.update_panel_user_totp(int(user_id), True, secret, new_hashes_json)
+        else:
+            storage.set_setting("totp_backup_hashes", new_hashes_json)
         return True, "backup"
 
     return False, ""
 
 
-def create_preauth_token(serializer: URLSafeTimedSerializer, username: str, ip: str) -> str:
-    return serializer.dumps({"purpose": "2fa_preauth", "user": username, "ip": ip, "nonce": secrets.token_hex(8)})
+def create_preauth_token(
+    serializer: URLSafeTimedSerializer,
+    username: str,
+    ip: str,
+    user_id: Optional[int] = None,
+    role: str = rbac.ROLE_SUPERADMIN,
+    client_id: Optional[int] = None,
+) -> str:
+    return serializer.dumps({
+        "purpose": "2fa_preauth",
+        "user": username,
+        "uid": user_id,
+        "role": role,
+        "cid": client_id,
+        "ip": ip,
+        "nonce": secrets.token_hex(8),
+    })
 
 
-def verify_preauth_token(serializer: URLSafeTimedSerializer, token: str, ip: str) -> Optional[str]:
+def verify_preauth_token_payload(serializer: URLSafeTimedSerializer, token: str, ip: str) -> Optional[Dict[str, object]]:
     try:
         data = serializer.loads(token, max_age=PREAUTH_MAX_AGE)
     except (BadSignature, SignatureExpired):
@@ -122,19 +152,149 @@ def verify_preauth_token(serializer: URLSafeTimedSerializer, token: str, ip: str
         return None
     if data.get("ip") != ip:
         return None
-    return data.get("user")
+    if not data.get("user"):
+        return None
+    return data
 
 
-def issue_session_cookie_token(serializer: URLSafeTimedSerializer, request: Request, username: str) -> Tuple[str, str]:
+def verify_preauth_token(serializer: URLSafeTimedSerializer, token: str, ip: str) -> Optional[str]:
+    data = verify_preauth_token_payload(serializer, token, ip)
+    return str(data["user"]) if data else None
+
+
+def authenticate_credentials(username: str, password: str) -> Optional[Dict[str, object]]:
+    """Valida credenciales contra el admin maestro (.env) o usuarios de panel_users (SQLite)."""
+    clean_user = (username or "").strip()
+    if not clean_user or not password:
+        return None
+
+    # 1. Admin maestro de .env
+    if hmac.compare_digest(clean_user, PANEL_ADMIN_USER) and hmac.compare_digest(password, PANEL_ADMIN_PASSWORD):
+        return {
+            "id": None,
+            "username": PANEL_ADMIN_USER,
+            "display_name": "Administrador Principal",
+            "email": "",
+            "role": rbac.ROLE_SUPERADMIN,
+            "client_id": None,
+            "client_name": "",
+            "permissions": rbac.parse_permissions(rbac.ROLE_SUPERADMIN),
+            "is_env_admin": True,
+            "totp_enabled": is_totp_enabled(None),
+        }
+
+    # 2. Usuarios multi-perfil en SQLite
+    row = storage.get_panel_user_by_username(clean_user)
+    if not row or not row.get("active"):
+        return None
+    if not rbac.verify_password(password, row.get("password_hash", "")):
+        return None
+
+    role = row.get("role") or rbac.ROLE_CLIENT_VIEWER
+    cid = row.get("client_id")
+    client_name = ""
+    if role != rbac.ROLE_SUPERADMIN:
+        if not cid:
+            return None
+        cl = storage.get_client(int(cid))
+        if not cl or not cl.get("active"):
+            return None
+        client_name = cl["name"]
+
+    storage.touch_panel_user_login(int(row["id"]))
+    return {
+        "id": int(row["id"]),
+        "username": row["username"],
+        "display_name": row.get("display_name") or row["username"],
+        "email": row.get("email") or "",
+        "role": role,
+        "client_id": int(cid) if cid is not None else None,
+        "client_name": client_name,
+        "permissions": rbac.parse_permissions(role, row.get("permissions_json") or "{}"),
+        "is_env_admin": False,
+        "totp_enabled": bool(row.get("totp_enabled") and row.get("totp_secret")),
+    }
+
+
+def issue_session_cookie_token(
+    serializer: URLSafeTimedSerializer,
+    request: Request,
+    username: str,
+    user_id: Optional[int] = None,
+    role: str = rbac.ROLE_SUPERADMIN,
+    client_id: Optional[int] = None,
+) -> Tuple[str, str]:
     sid = secrets.token_urlsafe(24)
     ip = audit.get_client_ip(request)
     ua = request.headers.get("user-agent", "Unknown")
-    storage.create_session(sid=sid, username=username, ip=ip, user_agent=ua)
-    token = serializer.dumps({"user": username, "sid": sid, "ts": int(time.time())})
+    storage.create_session(
+        sid=sid,
+        username=username,
+        ip=ip,
+        user_agent=ua,
+        user_id=user_id,
+        role=role,
+        client_id=client_id,
+    )
+    token = serializer.dumps({
+        "user": username,
+        "uid": user_id,
+        "role": role,
+        "cid": client_id,
+        "sid": sid,
+        "ts": int(time.time()),
+    })
     return token, sid
 
 
+def _build_session_user_context(user: str, user_id: Optional[int]) -> Optional[Dict[str, object]]:
+    if user_id is None and user == PANEL_ADMIN_USER:
+        return {
+            "id": None,
+            "username": PANEL_ADMIN_USER,
+            "display_name": "Administrador Principal",
+            "email": "",
+            "role": rbac.ROLE_SUPERADMIN,
+            "client_id": None,
+            "client_name": "",
+            "permissions": rbac.parse_permissions(rbac.ROLE_SUPERADMIN),
+            "is_env_admin": True,
+            "totp_enabled": is_totp_enabled(None),
+        }
+    if user_id is None:
+        return None
+    row = storage.get_panel_user_by_id(int(user_id))
+    if not row or not row.get("active"):
+        return None
+    role = row.get("role") or rbac.ROLE_CLIENT_VIEWER
+    cid = row.get("client_id")
+    client_name = ""
+    if role != rbac.ROLE_SUPERADMIN:
+        if not cid:
+            return None
+        cl = storage.get_client(int(cid))
+        if not cl or not cl.get("active"):
+            return None
+        client_name = cl["name"]
+    return {
+        "id": int(row["id"]),
+        "username": row["username"],
+        "display_name": row.get("display_name") or row["username"],
+        "email": row.get("email") or "",
+        "role": role,
+        "client_id": int(cid) if cid is not None else None,
+        "client_name": client_name,
+        "permissions": rbac.parse_permissions(role, row.get("permissions_json") or "{}"),
+        "is_env_admin": False,
+        "totp_enabled": bool(row.get("totp_enabled") and row.get("totp_secret")),
+    }
+
+
 def verify_session_request(request: Request, serializer: URLSafeTimedSerializer, cookie_name: str) -> bool:
+    cached_user = getattr(request.state, "user", None)
+    if cached_user is not None:
+        return True
+
     token = request.cookies.get(cookie_name)
     if not token:
         return False
@@ -143,24 +303,26 @@ def verify_session_request(request: Request, serializer: URLSafeTimedSerializer,
     except BadSignature:
         return False
 
-    user = data.get("user")
-    if user != PANEL_ADMIN_USER:
-        return False
-
+    user = str(data.get("user") or "")
     sid = data.get("sid")
     if sid:
         sess = storage.get_valid_session(sid, max_age_seconds=SESSION_MAX_AGE)
         if not sess:
             return False
-        request.state.username = sess["username"]
+        ctx = _build_session_user_context(sess["username"], sess.get("user_id"))
+        if not ctx:
+            return False
+        request.state.user = ctx
+        request.state.username = ctx["username"]
         request.state.sid = sid
         return True
 
-    # Compatibilidad transparente con sesiones previas a Fase 1 (sin 'sid'):
+    # Compatibilidad transparente con sesiones previas a Fase 1 (solo admin maestro):
+    if user != PANEL_ADMIN_USER:
+        return False
     legacy_sid = "legacy_" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
     sess = storage.get_valid_session(legacy_sid, max_age_seconds=SESSION_MAX_AGE)
     if sess is None:
-        # Verificar si ya existía como revocada antes de auto-registrarla
         with storage.get_conn() as conn:
             row = conn.execute("SELECT revoked FROM sessions WHERE sid = ?", (legacy_sid,)).fetchone()
             if row and row["revoked"] != 0:
@@ -172,15 +334,17 @@ def verify_session_request(request: Request, serializer: URLSafeTimedSerializer,
                     ip=audit.get_client_ip(request),
                     user_agent=request.headers.get("user-agent", "Sesión previa"),
                 )
+    ctx = _build_session_user_context(user, None)
+    if not ctx:
+        return False
+    request.state.user = ctx
     request.state.username = user
     request.state.sid = legacy_sid
     return True
 
 
 def _require_auth(request: Request) -> None:
-    from main import is_authenticated
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_admin(request)
 
 
 def _generate_qr_svg(uri: str) -> str:

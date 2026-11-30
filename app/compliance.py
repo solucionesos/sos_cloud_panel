@@ -10,7 +10,7 @@ import hashlib
 import html
 import json
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import backup_manager
 import discovery
@@ -29,7 +29,33 @@ FRAMEWORKS = {
 }
 
 
-def evaluate_compliance_matrix() -> Dict[str, Any]:
+def _resolve_client_scope(client_id: int) -> Optional[Dict[str, Any]]:
+    cl = storage.get_client(int(client_id))
+    if not cl:
+        return None
+    db_rows = cl.get("databases") or []
+    db_names = [str(r["db_name"]) for r in db_rows if r.get("db_name")]
+    nginx_map = discovery.parse_nginx_domain_mapping().get("db_to_domain", {})
+    domains: List[str] = []
+    for r in db_rows:
+        raw_dom = (r.get("domain_override") or nginx_map.get(r["db_name"]) or "").strip()
+        clean_dom = raw_dom.replace("https://", "").replace("http://", "").split("/")[0].lower()
+        if clean_dom and clean_dom not in domains:
+            domains.append(clean_dom)
+    return {
+        "client_id": int(cl["id"]),
+        "name": cl["name"],
+        "nit": cl.get("nit") or "",
+        "databases": db_names,
+        "domains": domains,
+    }
+
+
+def evaluate_compliance_matrix(client_id: Optional[int] = None) -> Dict[str, Any]:
+    client_info = _resolve_client_scope(client_id) if client_id is not None else None
+    allowed_dbs = set(client_info["databases"]) if client_info else None
+    allowed_domains = set(client_info["domains"]) if client_info else None
+
     # Recopilar evidencias reales del panel
     totp_on = security_auth.is_totp_enabled()
     trusted_ips = storage.list_trusted_ips()
@@ -40,19 +66,42 @@ def evaluate_compliance_matrix() -> Dict[str, Any]:
     uptime_map = storage.get_uptime_summary_by_domain()
     scans_map = storage.get_all_security_scans()
 
-    bkp_policy = backup_manager.get_backup_policy(mask_secrets=True)
-    bkp_sum = storage.get_backup_summary_30d()
+    if allowed_domains is not None:
+        ssl_map = {d: v for d, v in ssl_map.items() if d.lower() in allowed_domains}
+        uptime_map = {d: v for d, v in uptime_map.items() if d.lower() in allowed_domains}
+        scans_map = {d: v for d, v in scans_map.items() if d.lower() in allowed_domains}
+
+    if client_info is not None:
+        cpol = backup_manager.get_client_backup_policy(client_info["client_id"], mask_secrets=True)
+        bkp_policy = cpol if cpol.get("use_custom") else backup_manager.get_backup_policy(mask_secrets=True)
+        # Resumen de backups filtrado únicamente a las BDs del cliente
+        all_runs = storage.list_backup_runs(limit=250)
+        now_cut = int(datetime.now(timezone.utc).timestamp()) - (30 * 86400)
+        cl_runs = [r for r in all_runs if r.get("db_name") in allowed_dbs and int(r.get("started_at") or 0) >= now_cut]
+        bkp_sum = {
+            "total_30d": len(cl_runs),
+            "verified_30d": sum(1 for r in cl_runs if r.get("status") == "ok" and r.get("restore_ok")),
+        }
+        cl_ntf = notifications.get_client_notify_config(client_info["client_id"], mask_secrets=True)
+        ntf_cfg = notifications.get_notify_config(mask_secrets=True)
+        any_alert_channel = any(
+            cl_ntf.get(k) or ntf_cfg.get(k) for k in ("telegram_enabled", "webhook_enabled", "smtp_enabled")
+        )
+    else:
+        bkp_policy = backup_manager.get_backup_policy(mask_secrets=True)
+        bkp_sum = storage.get_backup_summary_30d()
+        ntf_cfg = notifications.get_notify_config(mask_secrets=True)
+        any_alert_channel = any(ntf_cfg.get(k) for k in ("telegram_enabled", "webhook_enabled", "smtp_enabled"))
 
     grd_policy = threat_guard.get_guard_policy()
     fw_ok, _ = threat_guard.check_firewall_capability()
     integ_records = list(storage.get_integrity_baselines().values())
     integ_alerts = sum(1 for r in integ_records if r.get("status") != "ok")
 
-    ntf_cfg = notifications.get_notify_config(mask_secrets=True)
-    any_alert_channel = any(ntf_cfg.get(k) for k in ("telegram_enabled", "webhook_enabled", "smtp_enabled"))
-
     fs_last = storage.get_last_filestore_scan()
     fs_detected = storage.list_filestore_findings(status_filter="detected")
+    if allowed_dbs is not None:
+        fs_detected = [f for f in fs_detected if f.get("db_name") in allowed_dbs]
 
     mounts = monitoring._get_storage_mounts()
     max_disk_pct = max((float(m.get("percent") or 0.0) for m in mounts), default=0.0)
@@ -332,6 +381,7 @@ def evaluate_compliance_matrix() -> Dict[str, Any]:
     report_payload = {
         "generated_at_utc": now_iso,
         "server": discovery.DEFAULT_BASE_DOMAIN,
+        "client_info": client_info,
         "global_score_pct": global_pct,
         "counts": {
             "total": len(controls),
@@ -383,11 +433,29 @@ def render_printable_compliance_html(matrix: Dict[str, Any], framework_filter: s
         </tr>
         """
 
+    cinfo = matrix.get("client_info")
+    client_banner_html = ""
+    doc_title = f"Informe de Cumplimiento y Seguridad — {matrix['server']}"
+    main_heading = "Informe de Evidencia de Seguridad y Cumplimiento"
+    if cinfo:
+        doc_title = f"Certificado de Seguridad — {cinfo['name']}"
+        main_heading = f"Certificado de Seguridad y Cumplimiento — {cinfo['name']}"
+        dbs_str = ", ".join(cinfo.get("databases") or []) or "Sin bases asignadas"
+        doms_str = ", ".join(cinfo.get("domains") or []) or "N/A"
+        nit_str = f" • NIT/ID: <strong>{html.escape(cinfo['nit'])}</strong>" if cinfo.get("nit") else ""
+        client_banner_html = f"""
+        <div style="background:#faf5f0;border:1px solid #e4ded9;border-left:4px solid #E17726;border-radius:8px;padding:12px 15px;margin-bottom:18px;font-size:12.5px;">
+            <div><strong>Titular del Servicio:</strong> {html.escape(cinfo['name'])}{nit_str}</div>
+            <div style="margin-top:4px;color:#4b5563;"><strong>Bases de Datos Cubiertas:</strong> <code>{html.escape(dbs_str)}</code></div>
+            <div style="margin-top:2px;color:#4b5563;"><strong>Dominios Evaluados:</strong> <code>{html.escape(doms_str)}</code></div>
+        </div>
+        """
+
     return f"""<!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <title>Informe de Cumplimiento y Seguridad — {html.escape(matrix['server'])}</title>
+    <title>{html.escape(doc_title)}</title>
     <style>
         body {{ font-family: 'Segoe UI', Roboto, Arial, sans-serif; color: #1f2937; margin: 0; padding: 28px; background: #f9fafb; }}
         .sheet {{ max-width: 1050px; margin: 0 auto; background: #fff; padding: 34px 38px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border-top: 6px solid #E17726; }}
@@ -421,8 +489,8 @@ def render_printable_compliance_html(matrix: Dict[str, Any], framework_filter: s
     <div class="sheet">
         <div class="head">
             <div>
-                <h1>Informe de Evidencia de Seguridad y Cumplimiento</h1>
-                <div class="sub">Soluciones Open Source • Servidor: <strong>{html.escape(matrix['server'])}</strong></div>
+                <h1>{html.escape(main_heading)}</h1>
+                <div class="sub">Soluciones Open Source • Infraestructura: <strong>{html.escape(matrix['server'])}</strong></div>
                 <div class="sub">{html.escape(subtitle)} • Generado: {html.escape(matrix['generated_at_utc'])}</div>
             </div>
             <div class="score-big">
@@ -430,6 +498,7 @@ def render_printable_compliance_html(matrix: Dict[str, Any], framework_filter: s
                 <div class="sub">Índice Global ({matrix['counts']['passed']}/{matrix['counts']['total']} controles óptimos)</div>
             </div>
         </div>
+        {client_banner_html}
         <div class="fw-grid">{fw_cards}</div>
         <table>
             <thead>

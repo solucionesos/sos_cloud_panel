@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 import audit
 import compliance
 import filestore_scanner
+import rbac
 import security_auth
 import storage
 
@@ -20,9 +21,7 @@ PANEL_ADMIN_PASSWORD = os.environ.get("PANEL_ADMIN_PASSWORD", "admin")
 
 
 def _require_auth(request: Request) -> None:
-    from main import is_authenticated
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_admin(request)
 
 
 def _verify_master_key(request: Request, supplied_pw: str, action_name: str) -> None:
@@ -39,8 +38,16 @@ def _verify_master_key(request: Request, supplied_pw: str, action_name: str) -> 
 
 @router.get("/api/compliance/overview")
 def compliance_overview(request: Request):
-    _require_auth(request)
-    matrix = compliance.evaluate_compliance_matrix()
+    user = rbac.require_permission(request, "can_generate_certificate")
+    is_admin = user.get("role") == rbac.ROLE_SUPERADMIN
+    cid = None if is_admin else user.get("client_id")
+    matrix = compliance.evaluate_compliance_matrix(client_id=cid)
+    if not is_admin:
+        return JSONResponse({
+            "ok": True,
+            "matrix": matrix,
+            "filestore": {"is_scanning": False, "last_scan": None, "findings": []},
+        })
     last_scan = storage.get_last_filestore_scan()
     findings = storage.list_filestore_findings()
     return JSONResponse({
@@ -55,22 +62,25 @@ def compliance_overview(request: Request):
 
 
 @router.get("/api/compliance/report")
-def export_compliance_report(request: Request, fmt: str = "html", framework: str = ""):
-    _require_auth(request)
-    matrix = compliance.evaluate_compliance_matrix()
+def export_compliance_report(request: Request, fmt: str = "html", framework: str = "", client_id: int = 0):
+    user = rbac.require_permission(request, "can_generate_certificate")
+    is_admin = user.get("role") == rbac.ROLE_SUPERADMIN
+    target_cid = (client_id if client_id > 0 else None) if is_admin else user.get("client_id")
+    matrix = compliance.evaluate_compliance_matrix(client_id=target_cid)
     audit.log_event(
         request,
         "compliance.report_exported",
-        target=framework or "all_frameworks",
+        target=f"client:{target_cid}" if target_cid else (framework or "all_frameworks"),
         status="ok",
         detail=f"Formato={fmt} • Puntaje={matrix['global_score_pct']}% • SHA256={matrix['evidence_sha256'][:12]}",
     )
     if fmt == "json":
         raw = json.dumps(matrix, indent=2, ensure_ascii=False)
+        fname = f"certificado_seguridad_cliente_{target_cid}_{int(time.time())}.json" if target_cid else f"sos_cumplimiento_{int(time.time())}.json"
         return Response(
             content=raw,
             media_type="application/json; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="sos_cumplimiento_{int(time.time())}.json"'},
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
         )
 
     html_doc = compliance.render_printable_compliance_html(matrix, framework_filter=framework)

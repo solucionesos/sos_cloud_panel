@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 import audit
 import discovery
+import rbac
 
 router = APIRouter()
 _logger = logging.getLogger("sos_admin_actions")
@@ -45,11 +46,8 @@ def _client_ip(request: Request) -> str:
 
 
 def _authorize(request: Request, data: dict) -> None:
-    """Valida la sesión y la clave maestra reenviada; lanza HTTPException si falla."""
-    from main import is_authenticated  # import tardío para evitar ciclo
-
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    """Valida sesión superadmin y clave maestra reenviada; lanza HTTPException si falla."""
+    rbac.require_admin(request)
 
     ip = _client_ip(request)
     count, until = _attempts.get(ip, (0, 0.0))

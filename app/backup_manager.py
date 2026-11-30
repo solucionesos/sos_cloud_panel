@@ -126,6 +126,90 @@ def save_backup_policy(incoming: Dict[str, Any]) -> Dict[str, Any]:
     return get_backup_policy(mask_secrets=True)
 
 
+def get_client_backup_policy(client_id: int, mask_secrets: bool = False) -> Dict[str, Any]:
+    """Retorna la política de respaldo de un cliente (use_custom + campos de política)."""
+    global_pol = get_backup_policy(mask_secrets=False)
+    row = storage.get_client_backup_policy_raw(client_id)
+    cfg = dict(DEFAULT_POLICY)
+    use_custom = False
+    if row:
+        use_custom = bool(row.get("use_custom"))
+        try:
+            saved = json.loads(row.get("policy_json") or "{}")
+            if isinstance(saved, dict):
+                cfg.update(saved)
+        except Exception:
+            pass
+    else:
+        # Pre-rellenar valores por defecto útiles desde la política global (sin copiar secretos)
+        cfg["backup_format"] = global_pol.get("backup_format", "zip")
+        cfg["verify_restore"] = bool(global_pol.get("verify_restore", True))
+        cfg["local_enabled"] = bool(global_pol.get("local_enabled", True))
+        cfg["local_retention_count"] = int(global_pol.get("local_retention_count", 2))
+        cfg["rclone_remote"] = global_pol.get("rclone_remote", "")
+
+    if not cfg.get("rclone_remote"):
+        remotes = list_rclone_remotes()
+        if remotes:
+            cfg["rclone_remote"] = remotes[0]
+
+    if mask_secrets:
+        sk = str(cfg.get("s3_secret_key") or "")
+        if sk:
+            cfg["s3_secret_key"] = ("••••••••" + sk[-4:]) if len(sk) > 6 else "••••••••"
+
+    cfg["use_custom"] = use_custom
+    cfg["client_id"] = int(client_id)
+    return cfg
+
+
+def save_client_backup_policy(client_id: int, use_custom: bool, incoming: Dict[str, Any]) -> Dict[str, Any]:
+    current = get_client_backup_policy(client_id, mask_secrets=False)
+    for k in DEFAULT_POLICY:
+        if k not in incoming:
+            continue
+        val = incoming[k]
+        if k == "s3_secret_key" and isinstance(val, str) and val.startswith("••••"):
+            continue
+        if isinstance(DEFAULT_POLICY[k], bool):
+            current[k] = bool(val)
+        elif isinstance(DEFAULT_POLICY[k], int):
+            try:
+                current[k] = int(val)
+            except (ValueError, TypeError):
+                pass
+        elif isinstance(DEFAULT_POLICY[k], list):
+            if isinstance(val, list):
+                current[k] = [str(x).strip() for x in val if str(x).strip()]
+        else:
+            current[k] = str(val or "").strip()
+
+    current["schedule_hour"] = max(0, min(23, int(current["schedule_hour"])))
+    current["schedule_minute"] = max(0, min(59, int(current["schedule_minute"])))
+    current["local_retention_count"] = max(0, min(60, int(current["local_retention_count"])))
+    current["rclone_retention_days"] = max(0, min(3650, int(current["rclone_retention_days"])))
+    current["s3_retention_days"] = max(0, min(3650, int(current["s3_retention_days"])))
+    if current["backup_format"] not in ("zip", "dump"):
+        current["backup_format"] = "zip"
+
+    if use_custom and current["encryption_enabled"] and not current["age_public_key"].startswith("age1"):
+        raise ValueError("Para activar el cifrado en este cliente debe ingresar una llave pública 'age1...' válida.")
+
+    to_store = {k: current[k] for k in DEFAULT_POLICY}
+    storage.save_client_backup_policy_raw(client_id, bool(use_custom), json.dumps(to_store))
+    return get_client_backup_policy(client_id, mask_secrets=True)
+
+
+def resolve_effective_policy_for_db(db_name: str, fallback_policy: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Si la BD pertenece a un cliente con política personalizada activa, la retorna; si no, la global."""
+    owners = storage.find_clients_by_db_name(db_name)
+    for cl in owners:
+        cpol = get_client_backup_policy(int(cl["id"]), mask_secrets=False)
+        if cpol.get("use_custom"):
+            return cpol
+    return fallback_policy if fallback_policy is not None else get_backup_policy(mask_secrets=False)
+
+
 # --- rclone & age helpers ---
 
 def _resolve_rclone_cmd_base() -> List[str]:
@@ -635,6 +719,13 @@ def execute_single_backup(
                 f"Respaldo verificado restablecido: {db_name}",
                 f"{final_filename} ({round(size_bytes / (1024*1024), 2)} MB) • {restore_detail}",
             )
+            notifications.notify_clients_for_db(
+                db_name=db_name,
+                event_type="backup_ok",
+                severity="info",
+                title=f"Respaldo verificado completado: {db_name}",
+                detail=f"{final_filename} ({round(size_bytes / (1024*1024), 2)} MB) • {restore_detail}",
+            )
         else:
             notifications.report_incident(
                 inc_key,
@@ -674,6 +765,18 @@ def run_batch_backups(targets: Optional[List[Tuple[str, str]]] = None, trigger_t
         return []
     try:
         policy = get_backup_policy(mask_secrets=False)
+        # Si es ejecución programada global, omitir BDs que tienen programación propia por cliente
+        custom_sched_dbs = set()
+        if trigger_type == "scheduled" and targets is None:
+            for cp in storage.list_custom_client_backup_policies():
+                try:
+                    cpol = json.loads(cp.get("policy_json") or "{}")
+                except Exception:
+                    cpol = {}
+                if cpol.get("schedule_enabled"):
+                    for row in storage.get_client_databases(int(cp["client_id"])):
+                        custom_sched_dbs.add(str(row["db_name"]))
+
         if targets is None:
             all_dbs = discovery.discover_odoo_databases({})
             selected_names = set(policy.get("target_databases") or [])
@@ -684,11 +787,36 @@ def run_batch_backups(targets: Optional[List[Tuple[str, str]]] = None, trigger_t
                     continue
                 if selected_names and name not in selected_names:
                     continue
+                if name in custom_sched_dbs:
+                    continue
                 targets.append((name, d.get("pg_container") or ""))
 
         results = []
         for db_name, pg_cont in targets:
-            results.append(execute_single_backup(db_name, pg_cont, trigger_type=trigger_type, override_policy=policy))
+            eff_pol = resolve_effective_policy_for_db(db_name, fallback_policy=policy)
+            results.append(execute_single_backup(db_name, pg_cont, trigger_type=trigger_type, override_policy=eff_pol))
+        return results
+    finally:
+        _run_lock.release()
+
+
+def run_client_scheduled_backups(client_id: int) -> List[Dict[str, Any]]:
+    if not _run_lock.acquire(blocking=False):
+        _logger.info("Ya hay un lote de respaldos en ejecución; omitiendo job de cliente %s.", client_id)
+        return []
+    try:
+        cl = storage.get_client(client_id)
+        if not cl or not cl.get("active"):
+            return []
+        cpol = get_client_backup_policy(client_id, mask_secrets=False)
+        if not cpol.get("use_custom"):
+            cpol = get_backup_policy(mask_secrets=False)
+        results = []
+        for row in cl.get("databases", []):
+            db_name = str(row.get("db_name") or "").strip()
+            pg_cont = str(row.get("pg_container") or "").strip()
+            if db_name:
+                results.append(execute_single_backup(db_name, pg_cont, trigger_type=f"client:{client_id}", override_policy=cpol))
         return results
     finally:
         _run_lock.release()

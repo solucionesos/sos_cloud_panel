@@ -33,8 +33,8 @@
         .btn-logout { background: var(--sos-primary); color: #fff; text-decoration: none; padding: 0.42rem 0.95rem; border-radius: 8px; font-size: 0.8rem; font-weight: 600; }
         .btn-logout:hover { background: var(--sos-primary-hover); }
         .tabs-wrapper { background: #ffffff; border-bottom: 1px solid var(--border-color); box-shadow: 0 2px 8px rgba(46, 31, 20, 0.04); }
-        .tabs-nav { max-width: 1460px; margin: 0 auto; padding: 0.3rem 1.5rem 0; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.15rem; }
-        .tab-btn { flex: 1 1 auto; justify-content: center; background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; padding: 0.68rem 0.72rem; font-size: 0.83rem; font-weight: 600; color: var(--sos-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 0.38rem; white-space: nowrap; transition: background 0.15s, color 0.15s; }
+        .tabs-nav { max-width: 1460px; margin: 0 auto; padding: 0.3rem 1.2rem 0; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.12rem; }
+        .tab-btn { flex: 1 1 auto; justify-content: center; background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; padding: 0.65rem 0.55rem; font-size: 0.81rem; font-weight: 600; color: var(--sos-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 0.34rem; white-space: nowrap; transition: background 0.15s, color 0.15s; }
         .tab-btn:hover { color: var(--sos-secondary); background: rgba(81, 52, 77, 0.05); }
         .tab-btn.active { color: var(--sos-primary); border-bottom-color: var(--sos-primary); background: rgba(225, 119, 38, 0.07); }
         .tab-count { background: rgba(81, 52, 77, 0.12); color: var(--sos-secondary); font-size: 0.69rem; padding: 0.12rem 0.46rem; border-radius: 99px; font-weight: 700; line-height: 1.2; }
@@ -140,6 +140,7 @@
             <button class="tab-btn" data-tab="amenazas" title="Guardián Activo: Firewall, Fuerza Bruta SSH/Odoo e Integridad" onclick="switchTab('amenazas')">🚨 Guardián</button>
             <button class="tab-btn" data-tab="salud" title="Uptime 1 min, Certificados SSL y Escáner Web/DNS" onclick="switchTab('salud')">🩺 Salud y SSL</button>
             <button class="tab-btn" data-tab="cumplimiento" title="Cumplimiento Normativo (Ley 1581 / ISO 27001) y Antivirus Filestore" onclick="switchTab('cumplimiento')">📋 Cumplimiento</button>
+            <button class="tab-btn" data-tab="clientes" title="Administrador de Clientes, Bases Vinculadas y Perfiles de Usuario" onclick="switchTab('clientes')">👥 Clientes</button>
             <button class="tab-btn" data-tab="auditoria" title="Bitácora de Auditoría, Sesiones Activas y 2FA" onclick="switchTab('auditoria')">🛡️ Auditoría y 2FA</button>
         </nav>
     </div>
@@ -891,7 +892,213 @@
                 </div>
             </div>
         </section>
+
+        <section id="tab-clientes" class="tab-panel">
+            <div class="toolbar">
+                <div class="toolbar-left">
+                    <h2 class="section-title">Administrador de Clientes, Bases Vinculadas y Perfiles</h2>
+                </div>
+                <div class="toolbar-right">
+                    <button type="button" class="btn-sso" style="min-height:36px;" onclick="openClientModal()">➕ Nuevo Cliente</button>
+                    <button type="button" class="btn-secondary" style="min-height:36px;" onclick="openUserModal()">👤 Nuevo Usuario / Perfil</button>
+                    <button type="button" class="btn-secondary" style="min-height:36px;padding:0.4rem 0.75rem;" onclick="fetchClientsOverview()">🔄</button>
+                </div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">🏢 Clientes Registrados</span></div>
+                    <div class="kpi-value" id="admCliCount">0</div>
+                    <div class="kpi-sub">Organizaciones con portal aislado y políticas independientes.</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">🗄️ Bases Vinculadas</span></div>
+                    <div class="kpi-value" id="admCliDbsCount">0</div>
+                    <div class="kpi-sub">Instancias Odoo asignadas a clientes.</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">👥 Usuarios / Perfiles</span></div>
+                    <div class="kpi-value" id="admCliUsersCount">0</div>
+                    <div class="kpi-sub">Cuentas con acceso controlado (SSO y acciones críticas bloqueadas).</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">💾 Políticas Propias</span></div>
+                    <div class="kpi-value" id="admCliCustomBkpCount">0</div>
+                    <div class="kpi-sub">Clientes con programación o destino de backups personalizado.</div>
+                </div>
+            </div>
+
+            <div class="fold-list" id="admClientsList" style="margin-bottom:1.4rem;">
+                <div style="text-align:center;padding:1.5rem;color:var(--sos-muted);background:#fff;border-radius:12px;border:1px solid var(--border-color);">Cargando clientes...</div>
+            </div>
+
+            <div class="proc-panel">
+                <div class="proc-toolbar">
+                    <strong style="color:var(--sos-secondary);font-size:0.95rem;">👤 Usuarios y Perfiles del Panel</strong>
+                </div>
+                <div class="table-scroll" style="max-height:380px;">
+                    <table class="proc-table">
+                        <thead>
+                            <tr><th>Usuario</th><th>Nombre / Correo</th><th>Perfil</th><th>Cliente</th><th>Permisos</th><th>Estado / 2FA</th><th>Acciones</th></tr>
+                        </thead>
+                        <tbody id="admUsersTbody">
+                            <tr><td colspan="7" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Sin usuarios adicionales creados.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
     </main>
+
+    <div class="modal-backdrop" id="clientEditModal">
+        <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:640px;">
+            <div class="modal-header" style="background:#51344D;color:#fff;">
+                <strong id="clientModalTitle">➕ Nuevo Cliente</strong>
+                <button type="button" class="btn-close" style="min-height:32px;padding:0.3rem 0.75rem;" onclick="closeClientModal()">✕</button>
+            </div>
+            <form onsubmit="event.preventDefault();return false;" style="padding:1.2rem;overflow-y:auto;display:flex;flex-direction:column;gap:0.85rem;font-family:'Poppins',sans-serif;font-size:0.82rem;">
+                <input type="hidden" id="cliEditId" value="">
+                <div class="fold-body-grid" style="margin-bottom:0;">
+                    <div class="field-group"><label>Nombre / Razón Social *:</label><input type="text" id="cliEditName" placeholder="Empresa S.A.S."></div>
+                    <div class="field-group"><label>NIT / Identificación:</label><input type="text" id="cliEditNit" placeholder="900.123.456-7"></div>
+                    <div class="field-group"><label>Correo de contacto:</label><input type="text" id="cliEditEmail" placeholder="ti@empresa.com"></div>
+                    <div class="field-group"><label>Notas internas:</label><input type="text" id="cliEditNotes" placeholder="Plan, SLA, observaciones..."></div>
+                </div>
+                <label style="display:flex;align-items:center;gap:0.5rem;font-weight:600;cursor:pointer;">
+                    <input type="checkbox" id="cliEditActive" style="width:auto;" checked> Cliente activo (permite acceso al portal y backups programados)
+                </label>
+                <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.85rem;background:#faf8f6;">
+                    <div style="font-weight:700;color:var(--sos-secondary);margin-bottom:0.5rem;">🗄️ Bases de Datos Odoo Vinculadas (seleccione una o varias):</div>
+                    <div id="cliDbChecklist" style="max-height:210px;overflow-y:auto;display:flex;flex-direction:column;gap:0.4rem;"></div>
+                </div>
+                <div id="cliEditFb" style="display:none;padding:0.55rem 0.75rem;border-radius:8px;font-size:0.8rem;"></div>
+                <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+                    <button type="button" class="btn-secondary" onclick="closeClientModal()">Cancelar</button>
+                    <button type="button" class="btn-sso" onclick="saveClientUI(this)">💾 Guardar Cliente</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="userEditModal">
+        <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:560px;">
+            <div class="modal-header" style="background:#51344D;color:#fff;">
+                <strong id="userModalTitle">👤 Nuevo Usuario</strong>
+                <button type="button" class="btn-close" style="min-height:32px;padding:0.3rem 0.75rem;" onclick="closeUserModal()">✕</button>
+            </div>
+            <form onsubmit="event.preventDefault();return false;" style="padding:1.2rem;overflow-y:auto;display:flex;flex-direction:column;gap:0.8rem;font-family:'Poppins',sans-serif;font-size:0.82rem;">
+                <input type="hidden" id="usrEditId" value="">
+                <div class="fold-body-grid" style="margin-bottom:0;">
+                    <div class="field-group"><label>Usuario (login) *:</label><input type="text" id="usrEditUsername" placeholder="cliente.admin"></div>
+                    <div class="field-group"><label>Nombre completo:</label><input type="text" id="usrEditName" placeholder="Juan Pérez"></div>
+                    <div class="field-group"><label>Correo:</label><input type="text" id="usrEditEmail" placeholder="juan@empresa.com"></div>
+                    <div class="field-group"><label>Contraseña (mín. 8 car.; vacío = sin cambio al editar):</label><input type="password" id="usrEditPass" autocomplete="new-password" placeholder="••••••••"></div>
+                    <div class="field-group">
+                        <label>Perfil / Rol:</label>
+                        <select id="usrEditRole" onchange="toggleUserClientSelect()">
+                            <option value="client_admin">Administrador de Cliente</option>
+                            <option value="client_viewer">Consultor / Solo Lectura de Cliente</option>
+                            <option value="superadmin">Co-Administrador Global (SOS)</option>
+                        </select>
+                    </div>
+                    <div class="field-group" id="usrClientWrap">
+                        <label>Cliente asignado:</label>
+                        <select id="usrEditClient"></select>
+                    </div>
+                </div>
+                <div id="usrPermsBox" style="border:1px solid var(--border-color);border-radius:10px;padding:0.8rem;background:#faf8f6;display:flex;flex-direction:column;gap:0.45rem;">
+                    <div style="font-weight:700;color:var(--sos-secondary);">Permisos habilitados (SSO, Salud, Guardián, Auditoría y acciones críticas permanecen siempre bloqueadas):</div>
+                    <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;"><input type="checkbox" id="usrPermBkp" style="width:auto;" checked> Descargar backups inmediatos y copias anteriores de sus BDs</label>
+                    <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;"><input type="checkbox" id="usrPermNtf" style="width:auto;" checked> Configurar y probar sus notificaciones (Telegram / Webhook / SMTP)</label>
+                    <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;"><input type="checkbox" id="usrPermCert" style="width:auto;" checked> Generar y descargar el Certificado de Seguridad</label>
+                </div>
+                <label style="display:flex;align-items:center;gap:0.5rem;font-weight:600;cursor:pointer;">
+                    <input type="checkbox" id="usrEditActive" style="width:auto;" checked> Usuario activo
+                </label>
+                <div id="usrEditFb" style="display:none;padding:0.55rem 0.75rem;border-radius:8px;font-size:0.8rem;"></div>
+                <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+                    <button type="button" class="btn-secondary" onclick="closeUserModal()">Cancelar</button>
+                    <button type="button" class="btn-sso" onclick="saveUserUI(this)">💾 Guardar Usuario</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="clientBackupModal">
+        <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:680px;">
+            <div class="modal-header" style="background:#51344D;color:#fff;">
+                <strong id="cliBkpModalTitle">💾 Política de Respaldos del Cliente</strong>
+                <button type="button" class="btn-close" style="min-height:32px;padding:0.3rem 0.75rem;" onclick="closeClientBackupModal()">✕</button>
+            </div>
+            <form onsubmit="event.preventDefault();return false;" style="padding:1.2rem;overflow-y:auto;display:flex;flex-direction:column;gap:0.85rem;font-family:'Poppins',sans-serif;font-size:0.82rem;">
+                <input type="hidden" id="cbpClientId" value="">
+                <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-primary);background:#faf5f0;padding:0.75rem;border-radius:10px;border:1.5px solid var(--sos-primary);cursor:pointer;">
+                    <input type="checkbox" id="cbpUseCustom" style="width:auto;" onchange="document.getElementById('cbpCustomWrap').style.opacity=this.checked?'1':'0.45'">
+                    Usar política de respaldos personalizada para este cliente (si está desmarcado, hereda la política global)
+                </label>
+                <div id="cbpCustomWrap" style="display:flex;flex-direction:column;gap:0.8rem;">
+                    <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.8rem;background:#faf8f6;">
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-secondary);margin-bottom:0.55rem;cursor:pointer;">
+                            <input type="checkbox" id="cbpSchedEn" style="width:auto;"> Programación diaria propia (UTC)
+                        </label>
+                        <div class="fold-body-grid" style="margin-bottom:0.45rem;">
+                            <div class="field-group"><label>Hora UTC (0–23):</label><input type="number" id="cbpHour" min="0" max="23" value="2"></div>
+                            <div class="field-group"><label>Minuto (0–59):</label><input type="number" id="cbpMin" min="0" max="59" value="0"></div>
+                            <div class="field-group"><label>Formato:</label><select id="cbpFmt"><option value="zip">ZIP (SQL + Filestore)</option><option value="dump">DUMP (-Fc solo SQL)</option></select></div>
+                        </div>
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:600;cursor:pointer;">
+                            <input type="checkbox" id="cbpRestore" style="width:auto;" checked> Ejecutar Restore-Test en BD temporal
+                        </label>
+                    </div>
+                    <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.8rem;background:#faf8f6;">
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-secondary);margin-bottom:0.5rem;cursor:pointer;">
+                            <input type="checkbox" id="cbpEncEn" style="width:auto;"> Cifrado age propio (.age)
+                        </label>
+                        <div class="field-group"><label>Llave pública age (age1...):</label><input type="text" id="cbpAgeKey" placeholder="age1..."></div>
+                    </div>
+                    <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.8rem;background:#faf8f6;">
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-secondary);margin-bottom:0.5rem;cursor:pointer;">
+                            <input type="checkbox" id="cbpLocalEn" style="width:auto;" checked> Destino 1: Copia Local en Servidor (permite al cliente descargar copias anteriores)
+                        </label>
+                        <div class="field-group"><label>Copias locales a conservar por BD (0 = no conservar local tras subir a nube):</label><input type="number" id="cbpLocalRet" min="0" max="60" value="3"></div>
+                    </div>
+                    <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.8rem;background:#faf8f6;">
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-secondary);margin-bottom:0.5rem;cursor:pointer;">
+                            <input type="checkbox" id="cbpRcEn" style="width:auto;"> Destino 2: rclone (Google Drive / Nube)
+                        </label>
+                        <div class="fold-body-grid" style="margin-bottom:0;">
+                            <div class="field-group"><label>Remoto rclone:</label><input type="text" id="cbpRcRem" placeholder="gdrive_odoo:"></div>
+                            <div class="field-group"><label>Carpeta destino del cliente:</label><input type="text" id="cbpRcPath" placeholder="Backup/clientes/empresa"></div>
+                            <div class="field-group"><label>Retención (días):</label><input type="number" id="cbpRcRet" min="0" max="3650" value="14"></div>
+                        </div>
+                    </div>
+                    <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.8rem;background:#faf8f6;">
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-secondary);margin-bottom:0.5rem;cursor:pointer;">
+                            <input type="checkbox" id="cbpS3En" style="width:auto;"> Destino 3: Bucket S3 / Cloudflare R2 / Backblaze B2
+                        </label>
+                        <div class="fold-body-grid" style="margin-bottom:0;">
+                            <div class="field-group"><label>Endpoint URL:</label><input type="text" id="cbpS3Ep" placeholder="https://<id>.r2.cloudflarestorage.com"></div>
+                            <div class="field-group"><label>Región:</label><input type="text" id="cbpS3Reg" value="auto"></div>
+                            <div class="field-group"><label>Bucket:</label><input type="text" id="cbpS3Bkt"></div>
+                            <div class="field-group"><label>Prefijo / Carpeta:</label><input type="text" id="cbpS3Pref"></div>
+                            <div class="field-group"><label>Access Key ID:</label><input type="text" id="cbpS3Ak"></div>
+                            <div class="field-group"><label>Secret Access Key:</label><input type="password" id="cbpS3Sk" autocomplete="new-password"></div>
+                            <div class="field-group"><label>Retención (días):</label><input type="number" id="cbpS3Ret" min="0" max="3650" value="14"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="field-group">
+                    <label>Clave maestra del panel (requerida para guardar):</label>
+                    <input type="password" id="cbpMasterPass" placeholder="••••••••••••" autocomplete="current-password">
+                </div>
+                <div id="cbpFb" style="display:none;padding:0.55rem 0.75rem;border-radius:8px;font-size:0.8rem;"></div>
+                <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+                    <button type="button" class="btn-secondary" onclick="closeClientBackupModal()">Cancelar</button>
+                    <button type="button" class="btn-sso" onclick="saveClientBackupPolicyUI(this)">💾 Guardar Política del Cliente</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <div class="modal-backdrop" id="guardPolicyModal">
         <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:520px;">
@@ -1161,6 +1368,7 @@
             if (tabName === 'amenazas') fetchGuardOverview();
             if (tabName === 'salud') fetchHealthOverview();
             if (tabName === 'cumplimiento') fetchComplianceOverview();
+            if (tabName === 'clientes') fetchClientsOverview();
             if (tabName === 'auditoria') refreshSecurityTab();
         }
         function toggleFold(itemEl) { itemEl.classList.toggle('open'); }
@@ -2847,6 +3055,332 @@
             if (!res.ok || !d.ok) { alert(d.message || d.detail || 'Error'); return; }
             await openIgnoredDomainsModal();
             await fetchHealthOverview();
+        }
+
+        let cachedClientsData = {clients: [], users: [], available_databases: []};
+
+        async function fetchClientsOverview() {
+            const res = await fetch('/api/admin/clients');
+            if (!res.ok) return;
+            const d = await res.json();
+            cachedClientsData = d;
+            const clients = d.clients || [];
+            const users = d.users || [];
+
+            document.getElementById('admCliCount').innerText = String(clients.length);
+            document.getElementById('admCliDbsCount').innerText = String(clients.reduce((a, c) => a + (c.databases || []).length, 0));
+            document.getElementById('admCliUsersCount').innerText = String(users.length);
+            document.getElementById('admCliCustomBkpCount').innerText = String(clients.filter(c => c.backup_use_custom).length);
+
+            const listEl = document.getElementById('admClientsList');
+            if (!clients.length) {
+                listEl.innerHTML = '<div style="text-align:center;padding:1.6rem;color:var(--sos-muted);background:#fff;border-radius:12px;border:1px solid var(--border-color);">No hay clientes creados todavía. Pulsa "➕ Nuevo Cliente" para vincular bases de datos y crear perfiles.</div>';
+            } else {
+                listEl.innerHTML = clients.map(c => {
+                    const dbPills = (c.databases || []).map(x => `<span class="pill pill-version">🗄️ ${escHtml(x.db_name)}</span>`).join('') || '<span class="pill">Sin BDs vinculadas</span>';
+                    const bkpPill = c.backup_use_custom ? '<span class="pill pill-running">💾 Backup Personalizado</span>' : '<span class="pill">💾 Hereda Global</span>';
+                    const stPill = c.active ? '<span class="pill pill-running">ACTIVO</span>' : '<span class="pill pill-stopped">SUSPENDIDO</span>';
+                    return `
+                        <div class="fold-item open">
+                            <div class="fold-header" style="cursor:default;">
+                                <div class="fold-left">
+                                    <div>
+                                        <div class="item-title">${escHtml(c.name)} ${c.nit ? '<span style="font-size:0.78rem;color:var(--sos-muted);font-weight:500;">(' + escHtml(c.nit) + ')</span>' : ''}</div>
+                                        <div class="item-sub">${escHtml(c.contact_email || 'Sin correo')} ${c.notes ? '• ' + escHtml(c.notes) : ''} • ${(c.users || []).length} usuario(s)</div>
+                                    </div>
+                                </div>
+                                <div class="fold-right">
+                                    ${stPill}
+                                    ${bkpPill}
+                                    <button type="button" class="btn-secondary" style="min-height:30px;padding:0.22rem 0.65rem;font-size:0.74rem;" onclick="openClientModal(${c.id})">✏️ Editar / BDs</button>
+                                    <button type="button" class="btn-secondary" style="min-height:30px;padding:0.22rem 0.65rem;font-size:0.74rem;" onclick="openClientBackupModal(${c.id})">💾 Respaldos</button>
+                                    <button type="button" class="btn-secondary" style="min-height:30px;padding:0.22rem 0.65rem;font-size:0.74rem;" onclick="runClientBackupNowUI(${c.id}, this)">▶ Backup</button>
+                                    <a class="btn-secondary" style="min-height:30px;padding:0.22rem 0.65rem;font-size:0.74rem;" href="/api/compliance/report?fmt=html&client_id=${c.id}" target="_blank">📋 Certificado</a>
+                                    <button type="button" class="btn-secondary" style="min-height:30px;padding:0.22rem 0.6rem;font-size:0.74rem;color:#b91c1c;" onclick="deleteClientUI(${c.id}, '${escHtml(c.name)}')">🗑️</button>
+                                </div>
+                            </div>
+                            <div class="fold-body" style="display:flex;flex-wrap:wrap;gap:0.45rem;padding:0.75rem 1.15rem;">
+                                ${dbPills}
+                            </div>
+                        </div>`;
+                }).join('');
+            }
+
+            const uTbody = document.getElementById('admUsersTbody');
+            if (!users.length) {
+                uTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">No hay usuarios adicionales creados. Pulsa "👤 Nuevo Usuario / Perfil".</td></tr>';
+            } else {
+                const roleLabel = {superadmin: 'Superadmin SOS', client_admin: 'Admin Cliente', client_viewer: 'Solo Lectura'};
+                uTbody.innerHTML = users.map(u => {
+                    const p = u.permissions || {};
+                    const permsTxt = u.role === 'superadmin' ? 'Total' : [
+                        p.can_download_backups ? 'Backups' : '',
+                        p.can_manage_notifications ? 'Notificaciones' : '',
+                        p.can_generate_certificate ? 'Certificado' : '',
+                    ].filter(Boolean).join(', ') || 'Solo consulta';
+                    return `
+                        <tr>
+                            <td><strong><code>${escHtml(u.username)}</code></strong></td>
+                            <td style="font-size:0.77rem;"><div><strong>${escHtml(u.display_name || '-')}</strong></div><div style="color:var(--sos-muted);">${escHtml(u.email || '')}</div></td>
+                            <td><span class="pill pill-version">${escHtml(roleLabel[u.role] || u.role)}</span></td>
+                            <td>${escHtml(u.client_name || 'Global SOS')}</td>
+                            <td style="font-size:0.75rem;">${escHtml(permsTxt)}</td>
+                            <td>${u.active ? '<span class="pill pill-running">Activo</span>' : '<span class="pill pill-stopped">Inactivo</span>'} ${u.totp_enabled ? '<span class="pill pill-version">2FA</span>' : ''}</td>
+                            <td style="display:flex;gap:0.35rem;">
+                                <button type="button" class="btn-secondary" style="min-height:28px;padding:0.2rem 0.6rem;font-size:0.73rem;" onclick="openUserModal(${u.id})">✏️</button>
+                                <button type="button" class="btn-secondary" style="min-height:28px;padding:0.2rem 0.6rem;font-size:0.73rem;color:#b91c1c;" onclick="deleteUserUI(${u.id}, '${escHtml(u.username)}')">🗑️</button>
+                            </td>
+                        </tr>`;
+                }).join('');
+            }
+        }
+
+        function closeClientModal() { document.getElementById('clientEditModal').classList.remove('active'); }
+        function openClientModal(clientId = null) {
+            const cl = clientId ? (cachedClientsData.clients || []).find(c => c.id === clientId) : null;
+            document.getElementById('clientModalTitle').innerText = cl ? `✏️ Editar Cliente: ${cl.name}` : '➕ Nuevo Cliente';
+            document.getElementById('cliEditId').value = cl ? String(cl.id) : '';
+            document.getElementById('cliEditName').value = cl ? cl.name : '';
+            document.getElementById('cliEditNit').value = cl ? (cl.nit || '') : '';
+            document.getElementById('cliEditEmail').value = cl ? (cl.contact_email || '') : '';
+            document.getElementById('cliEditNotes').value = cl ? (cl.notes || '') : '';
+            document.getElementById('cliEditActive').checked = cl ? !!cl.active : true;
+            document.getElementById('cliEditFb').style.display = 'none';
+
+            const linkedSet = new Set((cl?.databases || []).map(x => x.db_name));
+            const avail = cachedClientsData.available_databases || [];
+            const box = document.getElementById('cliDbChecklist');
+            box.innerHTML = avail.length ? avail.map(db => `
+                <label style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.4rem 0.6rem;background:#fff;border:1px solid var(--border-color);border-radius:8px;cursor:pointer;">
+                    <span style="display:flex;align-items:center;gap:0.45rem;">
+                        <input type="checkbox" class="cli-db-chk" value="${escHtml(db.name)}" data-pg="${escHtml(db.pg_container || '')}" style="width:auto;" ${linkedSet.has(db.name) ? 'checked' : ''}>
+                        <strong>${escHtml(db.name)}</strong> <span style="color:var(--sos-muted);font-size:0.74rem;">${escHtml(db.company_name || '')}</span>
+                    </span>
+                    <span style="font-size:0.72rem;color:var(--sos-muted);">${escHtml(db.base_url || db.version || '')}</span>
+                </label>`).join('') : '<div style="color:var(--sos-muted);">No se descubrieron bases de datos Odoo.</div>';
+            document.getElementById('clientEditModal').classList.add('active');
+        }
+
+        async function saveClientUI(btn) {
+            const fb = document.getElementById('cliEditFb');
+            fb.style.display = 'none';
+            const id = document.getElementById('cliEditId').value;
+            const dbs = [...document.querySelectorAll('.cli-db-chk:checked')].map(el => ({
+                db_name: el.value, pg_container: el.dataset.pg || ''
+            }));
+            const payload = {
+                name: document.getElementById('cliEditName').value.trim(),
+                nit: document.getElementById('cliEditNit').value.trim(),
+                contact_email: document.getElementById('cliEditEmail').value.trim(),
+                notes: document.getElementById('cliEditNotes').value.trim(),
+                active: document.getElementById('cliEditActive').checked,
+                databases: dbs,
+            };
+            btn.disabled = true;
+            try {
+                const res = await fetch(id ? `/api/admin/clients/${id}` : '/api/admin/clients', {
+                    method: id ? 'PUT' : 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload),
+                });
+                const d = await res.json().catch(() => ({ok: false, message: 'Error'}));
+                if (!res.ok || !d.ok) {
+                    fb.style.display = 'block'; fb.style.background = '#fde8e8'; fb.style.color = '#9b1c1c';
+                    fb.innerText = d.message || d.detail || 'Error guardando cliente.';
+                    return;
+                }
+                closeClientModal();
+                await fetchClientsOverview();
+            } finally { btn.disabled = false; }
+        }
+
+        async function deleteClientUI(clientId, name) {
+            const pw = prompt(`Se eliminará el cliente "${name}" y sus usuarios asociados (las bases de datos Odoo NO se borran). Ingrese la clave maestra del panel:`);
+            if (!pw) return;
+            const res = await fetch(`/api/admin/clients/${clientId}`, {
+                method: 'DELETE',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({admin_password: pw}),
+            });
+            const d = await res.json().catch(() => ({ok: false, message: 'Error'}));
+            if (!res.ok || !d.ok) alert(d.message || d.detail || 'Error eliminando.');
+            await fetchClientsOverview();
+        }
+
+        async function runClientBackupNowUI(clientId, btn) {
+            btn.disabled = true;
+            try {
+                const res = await fetch(`/api/admin/clients/${clientId}/backup-run`, {method: 'POST'});
+                const d = await res.json().catch(() => ({ok: false, message: 'Error'}));
+                alert(d.message || d.detail || 'Resultado');
+            } finally { btn.disabled = false; }
+        }
+
+        function closeClientBackupModal() { document.getElementById('clientBackupModal').classList.remove('active'); }
+        async function openClientBackupModal(clientId) {
+            document.getElementById('cbpFb').style.display = 'none';
+            document.getElementById('cbpMasterPass').value = '';
+            const res = await fetch(`/api/admin/clients/${clientId}/backup-policy`);
+            if (!res.ok) return;
+            const d = await res.json();
+            const p = d.policy || {};
+            document.getElementById('cliBkpModalTitle').innerText = `💾 Política de Respaldos: ${d.client?.name || ''}`;
+            document.getElementById('cbpClientId').value = String(clientId);
+            document.getElementById('cbpUseCustom').checked = !!p.use_custom;
+            document.getElementById('cbpCustomWrap').style.opacity = p.use_custom ? '1' : '0.45';
+            document.getElementById('cbpSchedEn').checked = !!p.schedule_enabled;
+            document.getElementById('cbpHour').value = p.schedule_hour ?? 2;
+            document.getElementById('cbpMin').value = p.schedule_minute ?? 0;
+            document.getElementById('cbpFmt').value = p.backup_format || 'zip';
+            document.getElementById('cbpRestore').checked = p.verify_restore !== false;
+            document.getElementById('cbpEncEn').checked = !!p.encryption_enabled;
+            document.getElementById('cbpAgeKey').value = p.age_public_key || '';
+            document.getElementById('cbpLocalEn').checked = p.local_enabled !== false;
+            document.getElementById('cbpLocalRet').value = p.local_retention_count ?? 3;
+            document.getElementById('cbpRcEn').checked = !!p.rclone_enabled;
+            document.getElementById('cbpRcRem').value = p.rclone_remote || '';
+            document.getElementById('cbpRcPath').value = p.rclone_base_path || '';
+            document.getElementById('cbpRcRet').value = p.rclone_retention_days ?? 14;
+            document.getElementById('cbpS3En').checked = !!p.s3_enabled;
+            document.getElementById('cbpS3Ep').value = p.s3_endpoint_url || '';
+            document.getElementById('cbpS3Reg').value = p.s3_region || 'auto';
+            document.getElementById('cbpS3Bkt').value = p.s3_bucket || '';
+            document.getElementById('cbpS3Pref').value = p.s3_prefix || '';
+            document.getElementById('cbpS3Ak').value = p.s3_access_key || '';
+            document.getElementById('cbpS3Sk').value = p.s3_secret_key || '';
+            document.getElementById('cbpS3Ret').value = p.s3_retention_days ?? 14;
+            document.getElementById('clientBackupModal').classList.add('active');
+        }
+
+        async function saveClientBackupPolicyUI(btn) {
+            const fb = document.getElementById('cbpFb');
+            fb.style.display = 'none';
+            const cid = document.getElementById('cbpClientId').value;
+            btn.disabled = true;
+            try {
+                const res = await fetch(`/api/admin/clients/${cid}/backup-policy`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        admin_password: document.getElementById('cbpMasterPass').value,
+                        use_custom: document.getElementById('cbpUseCustom').checked,
+                        policy: {
+                            schedule_enabled: document.getElementById('cbpSchedEn').checked,
+                            schedule_hour: parseInt(document.getElementById('cbpHour').value || '2', 10),
+                            schedule_minute: parseInt(document.getElementById('cbpMin').value || '0', 10),
+                            backup_format: document.getElementById('cbpFmt').value,
+                            verify_restore: document.getElementById('cbpRestore').checked,
+                            encryption_enabled: document.getElementById('cbpEncEn').checked,
+                            age_public_key: document.getElementById('cbpAgeKey').value.trim(),
+                            local_enabled: document.getElementById('cbpLocalEn').checked,
+                            local_retention_count: parseInt(document.getElementById('cbpLocalRet').value || '3', 10),
+                            rclone_enabled: document.getElementById('cbpRcEn').checked,
+                            rclone_remote: document.getElementById('cbpRcRem').value.trim(),
+                            rclone_base_path: document.getElementById('cbpRcPath').value.trim(),
+                            rclone_retention_days: parseInt(document.getElementById('cbpRcRet').value || '14', 10),
+                            s3_enabled: document.getElementById('cbpS3En').checked,
+                            s3_endpoint_url: document.getElementById('cbpS3Ep').value.trim(),
+                            s3_region: document.getElementById('cbpS3Reg').value.trim(),
+                            s3_bucket: document.getElementById('cbpS3Bkt').value.trim(),
+                            s3_prefix: document.getElementById('cbpS3Pref').value.trim(),
+                            s3_access_key: document.getElementById('cbpS3Ak').value.trim(),
+                            s3_secret_key: document.getElementById('cbpS3Sk').value,
+                            s3_retention_days: parseInt(document.getElementById('cbpS3Ret').value || '14', 10),
+                        }
+                    })
+                });
+                const d = await res.json().catch(() => ({ok: false, message: 'Error'}));
+                fb.style.display = 'block';
+                fb.style.background = (res.ok && d.ok) ? '#ecfdf5' : '#fde8e8';
+                fb.style.color = (res.ok && d.ok) ? '#065f46' : '#9b1c1c';
+                fb.innerText = d.message || d.detail || 'Error';
+                if (res.ok && d.ok) await fetchClientsOverview();
+            } finally { btn.disabled = false; }
+        }
+
+        function closeUserModal() { document.getElementById('userEditModal').classList.remove('active'); }
+        function toggleUserClientSelect() {
+            const role = document.getElementById('usrEditRole').value;
+            const isSuper = role === 'superadmin';
+            document.getElementById('usrClientWrap').style.display = isSuper ? 'none' : 'flex';
+            document.getElementById('usrPermsBox').style.display = isSuper ? 'none' : 'flex';
+            if (role === 'client_viewer') {
+                document.getElementById('usrPermNtf').checked = false;
+                document.getElementById('usrPermNtf').disabled = true;
+            } else {
+                document.getElementById('usrPermNtf').disabled = false;
+            }
+        }
+        function openUserModal(userId = null) {
+            const u = userId ? (cachedClientsData.users || []).find(x => x.id === userId) : null;
+            document.getElementById('userModalTitle').innerText = u ? `✏️ Editar Usuario: ${u.username}` : '👤 Nuevo Usuario / Perfil';
+            document.getElementById('usrEditId').value = u ? String(u.id) : '';
+            const uInp = document.getElementById('usrEditUsername');
+            uInp.value = u ? u.username : '';
+            uInp.disabled = !!u;
+            document.getElementById('usrEditName').value = u ? (u.display_name || '') : '';
+            document.getElementById('usrEditEmail').value = u ? (u.email || '') : '';
+            document.getElementById('usrEditPass').value = '';
+            document.getElementById('usrEditRole').value = u ? u.role : 'client_admin';
+            document.getElementById('usrEditActive').checked = u ? !!u.active : true;
+            document.getElementById('usrEditFb').style.display = 'none';
+
+            const sel = document.getElementById('usrEditClient');
+            const clients = cachedClientsData.clients || [];
+            sel.innerHTML = clients.map(c => `<option value="${c.id}">${escHtml(c.name)}</option>`).join('') || '<option value="">(Cree primero un cliente)</option>';
+            if (u && u.client_id) sel.value = String(u.client_id);
+
+            const p = u?.permissions || {can_download_backups: true, can_manage_notifications: true, can_generate_certificate: true};
+            document.getElementById('usrPermBkp').checked = !!p.can_download_backups;
+            document.getElementById('usrPermNtf').checked = !!p.can_manage_notifications;
+            document.getElementById('usrPermCert').checked = !!p.can_generate_certificate;
+            toggleUserClientSelect();
+            document.getElementById('userEditModal').classList.add('active');
+        }
+
+        async function saveUserUI(btn) {
+            const fb = document.getElementById('usrEditFb');
+            fb.style.display = 'none';
+            const id = document.getElementById('usrEditId').value;
+            const role = document.getElementById('usrEditRole').value;
+            const payload = {
+                username: document.getElementById('usrEditUsername').value.trim(),
+                display_name: document.getElementById('usrEditName').value.trim(),
+                email: document.getElementById('usrEditEmail').value.trim(),
+                password: document.getElementById('usrEditPass').value,
+                role,
+                client_id: role === 'superadmin' ? null : parseInt(document.getElementById('usrEditClient').value || '0', 10),
+                active: document.getElementById('usrEditActive').checked,
+                permissions: {
+                    can_download_backups: document.getElementById('usrPermBkp').checked,
+                    can_manage_notifications: document.getElementById('usrPermNtf').checked,
+                    can_generate_certificate: document.getElementById('usrPermCert').checked,
+                },
+            };
+            btn.disabled = true;
+            try {
+                const res = await fetch(id ? `/api/admin/users/${id}` : '/api/admin/users', {
+                    method: id ? 'PUT' : 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload),
+                });
+                const d = await res.json().catch(() => ({ok: false, message: 'Error'}));
+                if (!res.ok || !d.ok) {
+                    fb.style.display = 'block'; fb.style.background = '#fde8e8'; fb.style.color = '#9b1c1c';
+                    fb.innerText = d.message || d.detail || 'Error guardando usuario.';
+                    return;
+                }
+                closeUserModal();
+                await fetchClientsOverview();
+            } finally { btn.disabled = false; }
+        }
+
+        async function deleteUserUI(userId, username) {
+            if (!confirm(`¿Eliminar permanentemente el usuario "${username}"?`)) return;
+            const res = await fetch(`/api/admin/users/${userId}`, {method: 'DELETE'});
+            const d = await res.json().catch(() => ({ok: false, message: 'Error'}));
+            if (!res.ok || !d.ok) alert(d.message || d.detail || 'Error');
+            await fetchClientsOverview();
         }
 
         document.addEventListener('DOMContentLoaded', () => {

@@ -66,10 +66,19 @@ def _safe_scheduled_backups_job() -> None:
         _logger.warning("Error en job scheduled_backups: %s", exc)
 
 
+def _safe_client_backup_job(client_id: int) -> None:
+    try:
+        import backup_manager
+        backup_manager.run_client_scheduled_backups(client_id)
+    except Exception as exc:
+        _logger.warning("Error en job backup cliente %s: %s", client_id, exc)
+
+
 def sync_backup_schedule_job() -> None:
     if _scheduler is None or not _scheduler.running:
         return
     try:
+        import json
         import backup_manager
         policy = backup_manager.get_backup_policy(mask_secrets=False)
         job_id = "scheduled_backups_daily"
@@ -87,6 +96,32 @@ def sync_backup_schedule_job() -> None:
         else:
             if _scheduler.get_job(job_id):
                 _scheduler.remove_job(job_id)
+
+        # Sincronizar tareas diarias independientes por cliente con política personalizada
+        active_client_job_ids = set()
+        for row in storage.list_custom_client_backup_policies():
+            cid = int(row["client_id"])
+            try:
+                cpol = json.loads(row.get("policy_json") or "{}")
+            except Exception:
+                cpol = {}
+            if cpol.get("schedule_enabled"):
+                cjid = f"scheduled_backups_client_{cid}"
+                active_client_job_ids.add(cjid)
+                _scheduler.add_job(
+                    _safe_client_backup_job,
+                    args=[cid],
+                    trigger="cron",
+                    hour=int(cpol.get("schedule_hour", 2)),
+                    minute=int(cpol.get("schedule_minute", 0)),
+                    id=cjid,
+                    replace_existing=True,
+                    max_instances=1,
+                    coalesce=True,
+                )
+        for job in list(_scheduler.get_jobs()):
+            if job.id.startswith("scheduled_backups_client_") and job.id not in active_client_job_ids:
+                _scheduler.remove_job(job.id)
     except Exception as exc:
         _logger.warning("No se pudo sincronizar job de backups: %s", exc)
 

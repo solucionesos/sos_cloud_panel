@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portal de Cliente | Soluciones Open Source</title>
+    <link rel="icon" type="image/png" href="/static/isotipo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --sos-primary: #E17726;
+            --sos-primary-hover: #c96519;
+            --sos-secondary: #51344D;
+            --sos-secondary-dark: #3b2438;
+            --sos-bg: #f5f2f0;
+            --sos-dark: #2e1f14;
+            --sos-muted: #6f665f;
+            --card-bg: #ffffff;
+            --border-color: #e4ded9;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Poppins', 'Roboto', sans-serif; }
+        body { background-color: var(--sos-bg); color: var(--sos-dark); min-height: 100vh; }
+        header.topbar { background: linear-gradient(90deg, var(--sos-secondary-dark) 0%, var(--sos-secondary) 100%); color: #fff; padding: 0.85rem 2rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; box-shadow: 0 4px 16px rgba(46,31,20,0.18); position: sticky; top: 0; z-index: 50; border-bottom: 3px solid var(--sos-primary); }
+        .brand { display: flex; align-items: center; gap: 0.9rem; }
+        .brand-logo-box { background: #fff; padding: 5px 9px; border-radius: 10px; display: flex; align-items: center; height: 42px; }
+        .brand-logo-box img { height: 28px; width: auto; display: block; }
+        .brand-title { font-size: 1.08rem; font-weight: 700; line-height: 1.2; }
+        .brand-sub { font-size: 0.75rem; color: rgba(255,255,255,0.8); }
+        .top-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; }
+        .stat-pill { background: rgba(255,255,255,0.14); padding: 0.36rem 0.85rem; border-radius: 99px; font-size: 0.77rem; font-weight: 500; }
+        .btn-logout { background: var(--sos-primary); color: #fff; text-decoration: none; padding: 0.42rem 0.95rem; border-radius: 8px; font-size: 0.8rem; font-weight: 600; }
+        .btn-logout:hover { background: var(--sos-primary-hover); }
+        .tabs-wrapper { background: #fff; border-bottom: 1px solid var(--border-color); box-shadow: 0 2px 8px rgba(46,31,20,0.04); }
+        .tabs-nav { max-width: 1360px; margin: 0 auto; padding: 0.3rem 1.5rem 0; display: flex; flex-wrap: wrap; gap: 0.2rem; }
+        .tab-btn { flex: 1 1 auto; justify-content: center; background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; padding: 0.68rem 0.85rem; font-size: 0.84rem; font-weight: 600; color: var(--sos-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
+        .tab-btn:hover { color: var(--sos-secondary); background: rgba(81,52,77,0.05); }
+        .tab-btn.active { color: var(--sos-primary); border-bottom-color: var(--sos-primary); background: rgba(225,119,38,0.07); }
+        main.container { max-width: 1360px; margin: 0 auto; padding: 1.5rem 1.5rem 3rem; }
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; }
+        .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.85rem; margin-bottom: 1.2rem; }
+        .section-title { font-size: 1.15rem; font-weight: 700; color: var(--sos-secondary); }
+        .btn-primary { background: var(--sos-primary); color: #fff; border: none; padding: 0.52rem 0.95rem; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.38rem; text-decoration: none; min-height: 38px; }
+        .btn-primary:hover { background: var(--sos-primary-hover); }
+        .btn-primary:disabled, .btn-secondary:disabled { opacity: 0.6; cursor: wait; }
+        .btn-secondary { background: #f0ebe6; color: var(--sos-dark); border: 1px solid #d8cfc8; padding: 0.48rem 0.85rem; border-radius: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; text-decoration: none; min-height: 38px; }
+        .btn-secondary:hover { background: #e4dcd5; }
+        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; margin-bottom: 1.3rem; }
+        .kpi-card { background: #fff; border-radius: 14px; border: 1px solid var(--border-color); padding: 1.1rem 1.2rem; box-shadow: 0 3px 10px rgba(46,31,20,0.04); display: flex; flex-direction: column; gap: 0.5rem; }
+        .kpi-head { display: flex; align-items: center; justify-content: space-between; }
+        .kpi-label { font-size: 0.78rem; font-weight: 700; color: var(--sos-secondary); text-transform: uppercase; }
+        .kpi-value { font-size: 1.45rem; font-weight: 700; color: var(--sos-dark); }
+        .kpi-sub { font-size: 0.76rem; color: var(--sos-muted); }
+        .pill { background: #f5f2f0; color: #4a423c; font-size: 0.73rem; font-weight: 600; padding: 0.22rem 0.62rem; border-radius: 99px; white-space: nowrap; }
+        .pill-ok { background: rgba(16,185,129,0.14); color: #065f46; }
+        .pill-warn { background: rgba(245,158,11,0.18); color: #92400e; }
+        .pill-err { background: rgba(239,68,68,0.14); color: #991b1b; }
+        .pill-sec { background: rgba(81,52,77,0.12); color: var(--sos-secondary); }
+        .panel-box { background: #fff; border-radius: 14px; border: 1px solid var(--border-color); box-shadow: 0 3px 12px rgba(46,31,20,0.05); overflow: hidden; margin-bottom: 1.3rem; }
+        .panel-head { padding: 0.95rem 1.2rem; border-bottom: 1px solid var(--border-color); background: #faf8f6; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem; }
+        .db-card { background: #fff; border: 1px solid var(--border-color); border-radius: 13px; padding: 1.15rem 1.25rem; margin-bottom: 0.85rem; box-shadow: 0 2px 8px rgba(46,31,20,0.04); display: flex; flex-direction: column; gap: 0.85rem; }
+        .db-card-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem; }
+        .db-title { font-size: 1.05rem; font-weight: 700; color: var(--sos-dark); }
+        .db-sub { font-size: 0.79rem; color: var(--sos-muted); }
+        .db-pills { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: center; }
+        .db-actions { display: flex; flex-wrap: wrap; gap: 0.55rem; padding-top: 0.7rem; border-top: 1px solid #f0ebe7; }
+        .table-scroll { overflow-x: auto; max-height: 460px; overflow-y: auto; }
+        table.data-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+        table.data-table thead th { position: sticky; top: 0; background: var(--sos-secondary); color: #fff; text-align: left; padding: 0.7rem 0.85rem; font-weight: 600; font-size: 0.75rem; white-space: nowrap; }
+        table.data-table tbody td { padding: 0.58rem 0.85rem; border-bottom: 1px solid #f1ece8; vertical-align: middle; }
+        .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.85rem; }
+        .field-group { display: flex; flex-direction: column; gap: 0.28rem; }
+        .field-group label { font-size: 0.75rem; font-weight: 600; color: var(--sos-muted); }
+        .field-group input, .field-group select { width: 100%; padding: 0.52rem 0.75rem; border-radius: 8px; border: 1px solid #d8d0c9; font-size: 0.83rem; background: #fff; }
+        .feedback { display: none; padding: 0.65rem 0.85rem; border-radius: 8px; font-size: 0.81rem; margin-top: 0.5rem; }
+        .notice-bar { background: #faf5f0; border: 1px solid var(--border-color); border-left: 4px solid var(--sos-primary); border-radius: 10px; padding: 0.75rem 1rem; font-size: 0.8rem; color: #4e4640; margin-bottom: 1.1rem; }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <div class="brand-logo-box">
+                <img src="/static/isotipo.png" alt="SOS" onerror="this.parentElement.innerHTML='<strong style=&quot;color:#E17726&quot;>SOS</strong>'">
+            </div>
+            <div>
+                <div class="brand-title" id="portalClientTitle">{{ user.client_name or 'Portal de Cliente' }} • SOS Cloud</div>
+                <div class="brand-sub">Consulta de Servicio, Respaldos, Notificaciones y Certificado de Seguridad</div>
+            </div>
+        </div>
+        <div class="top-actions">
+            <span class="stat-pill">👤 {{ user.display_name or user.username }} ({{ 'Admin Cliente' if user.role == 'client_admin' else 'Solo Lectura' }})</span>
+            <a href="/logout" class="btn-logout">Cerrar Sesión</a>
+        </div>
+    </header>
+
+    <div class="tabs-wrapper">
+        <nav class="tabs-nav">
+            <button type="button" class="tab-btn active" data-tab="bases" onclick="switchClientTab('bases')">🗄️ Mis Bases de Datos</button>
+            <button type="button" class="tab-btn" data-tab="respaldos" onclick="switchClientTab('respaldos')">💾 Mis Respaldos</button>
+            {% if user.permissions.can_generate_certificate %}
+            <button type="button" class="tab-btn" data-tab="certificado" onclick="switchClientTab('certificado')">📋 Certificado de Seguridad</button>
+            {% endif %}
+            {% if user.permissions.can_manage_notifications %}
+            <button type="button" class="tab-btn" data-tab="notificaciones" onclick="switchClientTab('notificaciones')">🔔 Mis Notificaciones</button>
+            {% endif %}
+            <button type="button" class="tab-btn" data-tab="cuenta" onclick="switchClientTab('cuenta')">🔐 Mi Cuenta</button>
+        </nav>
+    </div>
+
+    <main class="container">
+        <section id="tab-bases" class="tab-panel active">
+            <div class="toolbar">
+                <h2 class="section-title">Mis Servicios y Bases de Datos Odoo</h2>
+                <button type="button" class="btn-secondary" onclick="loadClientOverview()">🔄 Actualizar</button>
+            </div>
+            <div class="notice-bar">
+                Los botones de <strong>Backup Inmediato</strong> generan un respaldo al vuelo para descarga directa y lo eliminan automáticamente del servidor temporal al finalizar tu descarga. Las acciones de reinicio, parada o eliminación de servicios están protegidas por el equipo de Soluciones Open Source.
+            </div>
+            <div id="clientDbList">
+                <div style="text-align:center;padding:2rem;color:var(--sos-muted);background:#fff;border-radius:12px;">Cargando tus bases de datos...</div>
+            </div>
+        </section>
+
+        <section id="tab-respaldos" class="tab-panel">
+            <div class="toolbar">
+                <h2 class="section-title">Mis Respaldos Programados y Copias Anteriores</h2>
+                <button type="button" class="btn-secondary" onclick="loadClientOverview()">🔄 Actualizar</button>
+            </div>
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">⏰ Política Asignada</span><span class="pill pill-sec" id="clPolType">--</span></div>
+                    <div class="kpi-value" id="clPolSched" style="font-size:1.25rem;">--</div>
+                    <div class="kpi-sub" id="clPolMeta">--</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">☁️ Destinos Activos</span></div>
+                    <div id="clPolDests" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.2rem;">--</div>
+                    <div class="kpi-sub">Configurados por Soluciones Open Source para tu servicio.</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">📂 Copias Descargables</span></div>
+                    <div class="kpi-value" id="clLocalCount">0</div>
+                    <div class="kpi-sub">Copias anteriores disponibles en el servidor para descarga directa.</div>
+                </div>
+            </div>
+
+            <div class="panel-box">
+                <div class="panel-head"><strong style="color:var(--sos-secondary);font-size:0.93rem;">📂 Copias Anteriores Disponibles para Descarga</strong></div>
+                <div class="table-scroll">
+                    <table class="data-table">
+                        <thead><tr><th>Base de Datos</th><th>Archivo</th><th>Tamaño</th><th>Fecha</th><th>Descargar</th></tr></thead>
+                        <tbody id="clLocalFilesTbody"><tr><td colspan="5" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Cargando...</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="panel-box">
+                <div class="panel-head"><strong style="color:var(--sos-secondary);font-size:0.93rem;">🧪 Historial de Respaldos y Pruebas de Restauración</strong></div>
+                <div class="table-scroll">
+                    <table class="data-table">
+                        <thead><tr><th>Fecha</th><th>Base de Datos</th><th>Archivo / Tamaño</th><th>Restore-Test</th><th>Estado</th></tr></thead>
+                        <tbody id="clRunsTbody"><tr><td colspan="5" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Cargando...</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        {% if user.permissions.can_generate_certificate %}
+        <section id="tab-certificado" class="tab-panel">
+            <div class="toolbar">
+                <h2 class="section-title">Certificado de Seguridad y Cumplimiento Normativo</h2>
+                <div style="display:flex;gap:0.55rem;flex-wrap:wrap;">
+                    <select id="clCertFw" style="padding:0.45rem 0.75rem;border-radius:8px;border:1.5px solid var(--border-color);font-size:0.82rem;background:#fff;">
+                        <option value="">Todos los marcos (Integral)</option>
+                        <option value="LEY1581">Ley 1581 / SIC (Colombia)</option>
+                        <option value="ISO27001">ISO/IEC 27001:2022</option>
+                        <option value="OWASP">OWASP Top 10 / ASVS</option>
+                        <option value="CIS">CIS Controls v8</option>
+                    </select>
+                    <button type="button" class="btn-primary" onclick="downloadClientCert('html')">🖨️ Generar Certificado PDF / HTML</button>
+                    <button type="button" class="btn-secondary" onclick="downloadClientCert('json')">📥 Evidencia JSON</button>
+                </div>
+            </div>
+            <div class="kpi-grid" id="clCertCards">
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">🏆 Índice de Cumplimiento</span></div>
+                    <div class="kpi-value" id="clCertGlobal">-- %</div>
+                    <div class="kpi-sub" id="clCertSub">Evaluando controles técnicos de tu servicio...</div>
+                </div>
+            </div>
+            <div class="panel-box">
+                <div class="panel-head">
+                    <strong style="color:var(--sos-secondary);font-size:0.93rem;">✅ Controles Técnicos Evaluados para tu Servicio</strong>
+                    <span style="font-size:0.74rem;color:var(--sos-muted);" id="clCertSha">SHA-256: --</span>
+                </div>
+                <div class="table-scroll">
+                    <table class="data-table">
+                        <thead><tr><th>Código</th><th>Dominio</th><th>Control</th><th>Estado</th><th>Evidencia</th></tr></thead>
+                        <tbody id="clCertTbody"><tr><td colspan="5" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Cargando matriz...</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+        {% endif %}
+
+        {% if user.permissions.can_manage_notifications %}
+        <section id="tab-notificaciones" class="tab-panel">
+            <div class="toolbar">
+                <h2 class="section-title">Configuración de Mis Notificaciones</h2>
+                <button type="button" class="btn-secondary" onclick="testClientNotify(this)">📨 Enviar Notificación de Prueba</button>
+            </div>
+            <div class="panel-box" style="padding:1.25rem;">
+                <form onsubmit="event.preventDefault();return false;" style="display:flex;flex-direction:column;gap:1rem;">
+                    <div style="display:flex;flex-wrap:wrap;gap:1.2rem;background:#faf8f6;padding:0.85rem 1rem;border-radius:10px;border:1px solid var(--border-color);">
+                        <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.83rem;font-weight:600;cursor:pointer;">
+                            <input type="checkbox" id="clNtfBackups" style="width:auto;"> Recibir alertas de Respaldos de mis BDs
+                        </label>
+                        <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.83rem;font-weight:600;cursor:pointer;">
+                            <input type="checkbox" id="clNtfUptime" style="width:auto;"> Recibir alertas de Disponibilidad y SSL de mis dominios
+                        </label>
+                    </div>
+
+                    <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.9rem;background:#faf8f6;">
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-secondary);margin-bottom:0.65rem;cursor:pointer;">
+                            <input type="checkbox" id="clTgEn" style="width:auto;"> Telegram Bot
+                        </label>
+                        <div class="form-grid">
+                            <div class="field-group"><label>Bot Token:</label><input type="password" id="clTgTok" autocomplete="new-password" placeholder="123456:ABC-DEF..."></div>
+                            <div class="field-group"><label>Chat ID:</label><input type="text" id="clTgChat" placeholder="-100123456789"></div>
+                        </div>
+                    </div>
+
+                    <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.9rem;background:#faf8f6;">
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-secondary);margin-bottom:0.65rem;cursor:pointer;">
+                            <input type="checkbox" id="clWhEn" style="width:auto;"> Webhook HTTP (n8n / Slack / Discord / Teams)
+                        </label>
+                        <div class="form-grid">
+                            <div class="field-group"><label>URL Webhook (POST JSON):</label><input type="text" id="clWhUrl" placeholder="https://..."></div>
+                            <div class="field-group"><label>Secreto HMAC opcional:</label><input type="password" id="clWhSec" autocomplete="new-password"></div>
+                        </div>
+                    </div>
+
+                    <div style="border:1px solid var(--border-color);border-radius:10px;padding:0.9rem;background:#faf8f6;">
+                        <label style="display:flex;align-items:center;gap:0.5rem;font-weight:700;color:var(--sos-secondary);margin-bottom:0.65rem;cursor:pointer;">
+                            <input type="checkbox" id="clSmEn" style="width:auto;"> Correo Electrónico (SMTP)
+                        </label>
+                        <div class="form-grid">
+                            <div class="field-group"><label>Servidor SMTP:</label><input type="text" id="clSmHost" placeholder="smtp.gmail.com"></div>
+                            <div class="field-group"><label>Puerto (587 / 465):</label><input type="number" id="clSmPort" value="587"></div>
+                            <div class="field-group"><label>Usuario SMTP:</label><input type="text" id="clSmUser"></div>
+                            <div class="field-group"><label>Contraseña SMTP:</label><input type="password" id="clSmPass" autocomplete="new-password"></div>
+                            <div class="field-group"><label>Remitente (From):</label><input type="text" id="clSmFrom"></div>
+                            <div class="field-group"><label>Destinatario(s) (To):</label><input type="text" id="clSmTo"></div>
+                        </div>
+                    </div>
+
+                    <div class="field-group" style="max-width:420px;">
+                        <label>Tu contraseña actual (requerida para guardar cambios):</label>
+                        <input type="password" id="clNtfCurPass" autocomplete="current-password" placeholder="••••••••••••">
+                    </div>
+                    <div id="clNtfFb" class="feedback"></div>
+                    <div>
+                        <button type="button" class="btn-primary" onclick="saveClientNotify(this)">💾 Guardar Mis Notificaciones</button>
+                    </div>
+                </form>
+            </div>
+        </section>
+        {% endif %}
+
+        <section id="tab-cuenta" class="tab-panel">
+            <div class="toolbar"><h2 class="section-title">Seguridad de Mi Cuenta</h2></div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(340px, 1fr));gap:1.1rem;">
+                <div class="panel-box" style="padding:1.2rem;">
+                    <strong style="color:var(--sos-secondary);display:block;margin-bottom:0.85rem;">🔑 Cambiar Mi Contraseña</strong>
+                    <form onsubmit="event.preventDefault();return false;" style="display:flex;flex-direction:column;gap:0.75rem;">
+                        <div class="field-group"><label>Contraseña actual:</label><input type="password" id="accCurPw" autocomplete="current-password"></div>
+                        <div class="field-group"><label>Nueva contraseña (mín. 8 caracteres):</label><input type="password" id="accNewPw" autocomplete="new-password"></div>
+                        <div id="accPwFb" class="feedback"></div>
+                        <div><button type="button" class="btn-primary" onclick="changeMyPassword(this)">Actualizar Contraseña</button></div>
+                    </form>
+                </div>
+
+                <div class="panel-box" style="padding:1.2rem;">
+                    <strong style="color:var(--sos-secondary);display:block;margin-bottom:0.5rem;">🛡️ Verificación en 2 Pasos (2FA TOTP)</strong>
+                    <div id="acc2faBox" style="font-size:0.82rem;color:var(--sos-muted);">Cargando estado 2FA...</div>
+                </div>
+            </div>
+
+            <div class="panel-box">
+                <div class="panel-head">
+                    <strong style="color:var(--sos-secondary);font-size:0.93rem;">💻 Mis Sesiones Activas</strong>
+                    <button type="button" class="btn-secondary" style="min-height:32px;padding:0.25rem 0.7rem;" onclick="revokeMyOtherSessions()">🚪 Cerrar otras sesiones</button>
+                </div>
+                <div class="table-scroll">
+                    <table class="data-table">
+                        <thead><tr><th>Dispositivo</th><th>IP</th><th>Última Actividad</th><th>Estado</th></tr></thead>
+                        <tbody id="accSessTbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const CAN_DOWNLOAD = {{ 'true' if user.permissions.can_download_backups else 'false' }};
+        const CAN_CERT = {{ 'true' if user.permissions.can_generate_certificate else 'false' }};
+        const CAN_NOTIFY = {{ 'true' if user.permissions.can_manage_notifications else 'false' }};
+
+        function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+        function fmtTs(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '--'; }
+
+        function switchClientTab(name) {
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+            document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
+            if (name === 'bases' || name === 'respaldos') loadClientOverview();
+            if (name === 'certificado' && CAN_CERT) loadClientCert();
+            if (name === 'notificaciones' && CAN_NOTIFY) loadClientNotify();
+            if (name === 'cuenta') loadAccountMe();
+        }
+
+        async function loadClientOverview() {
+            const res = await fetch('/api/client/overview');
+            if (!res.ok) return;
+            const d = await res.json();
+
+            const dbBox = document.getElementById('clientDbList');
+            const dbs = d.databases || [];
+            if (!dbs.length) {
+                dbBox.innerHTML = '<div style="text-align:center;padding:2rem;color:var(--sos-muted);background:#fff;border-radius:12px;">Aún no tienes bases de datos vinculadas. Contacta a soporte de Soluciones Open Source.</div>';
+            } else {
+                dbBox.innerHTML = dbs.map(db => {
+                    const up = db.uptime;
+                    const sl = db.ssl;
+                    const upPill = up
+                        ? (up.is_up ? `<span class="pill pill-ok">🟢 Online (${up.uptime_24h}% 24h • ${up.latency_ms}ms)</span>` : '<span class="pill pill-err">🔴 Fuera de línea</span>')
+                        : '<span class="pill">Estado: Monitoreado</span>';
+                    const sslPill = sl
+                        ? (sl.valid ? `<span class="pill ${sl.days_left > 14 ? 'pill-ok' : 'pill-warn'}">🔒 SSL ${sl.days_left}d</span>` : '<span class="pill pill-err">🔓 SSL Alerta</span>')
+                        : '';
+                    const bkpBtns = CAN_DOWNLOAD ? `
+                        <button type="button" class="btn-primary" onclick="downloadImmediateBackup('${esc(db.name)}', 'zip', '${esc(db.pg_container)}', this)">📦 Backup Inmediato ZIP (con Filestore)</button>
+                        <button type="button" class="btn-secondary" onclick="downloadImmediateBackup('${esc(db.name)}', 'dump', '${esc(db.pg_container)}', this)">🗄️ Backup Inmediato DUMP (solo SQL)</button>` : '';
+                    return `
+                        <div class="db-card">
+                            <div class="db-card-top">
+                                <div>
+                                    <div class="db-title">${esc(db.name)}</div>
+                                    <div class="db-sub">${esc(db.company_name)}${db.base_url ? ' • ' + esc(db.base_url) : ''}</div>
+                                </div>
+                                <div class="db-pills">
+                                    ${upPill}
+                                    ${sslPill}
+                                    <span class="pill pill-sec">${esc(db.version)}</span>
+                                    <span class="pill">💾 ${esc(db.size_pretty)}</span>
+                                    <span class="pill">👥 ${db.active_users_count} usuarios</span>
+                                </div>
+                            </div>
+                            <div class="db-actions">
+                                ${db.base_url ? `<a href="${esc(db.base_url)}/web/login" target="_blank" class="btn-secondary">🔗 Abrir mi Odoo</a>` : ''}
+                                ${bkpBtns}
+                            </div>
+                        </div>`;
+                }).join('');
+            }
+
+            // Política y copias anteriores
+            const pol = d.backup_policy_summary || {};
+            document.getElementById('clPolType').innerText = pol.custom ? 'Personalizada' : 'Estándar SOS';
+            document.getElementById('clPolSched').innerText = pol.schedule_enabled ? `Diario ${pol.schedule_time_utc}` : 'Bajo demanda';
+            document.getElementById('clPolMeta').innerText = `Formato ${pol.format || 'ZIP'} • Restore-Test: ${pol.verify_restore ? 'Activo' : 'Off'} • Cifrado age: ${pol.encryption_enabled ? 'Sí 🔒' : 'No'}`;
+            const dests = pol.destinations || [];
+            document.getElementById('clPolDests').innerHTML = dests.length
+                ? dests.map(x => `<span class="pill pill-ok">${esc(x)}</span>`).join('')
+                : '<span class="pill">Bajo demanda</span>';
+
+            const lfiles = d.local_files || [];
+            document.getElementById('clLocalCount').innerText = String(lfiles.length);
+            const lfTbody = document.getElementById('clLocalFilesTbody');
+            if (!lfiles.length) {
+                lfTbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">No hay copias anteriores almacenadas localmente para tus bases de datos. Puedes generar un backup inmediato desde "Mis Bases de Datos".</td></tr>';
+            } else {
+                lfTbody.innerHTML = lfiles.map(f => `
+                    <tr>
+                        <td><strong>${esc(f.db_name)}</strong></td>
+                        <td><code>${esc(f.filename)}</code> ${f.encrypted ? '<span class="pill pill-sec">🔒 age</span>' : ''}</td>
+                        <td><strong>${f.size_mb} MB</strong></td>
+                        <td style="font-size:0.75rem;">${fmtTs(f.mtime)}</td>
+                        <td>${CAN_DOWNLOAD ? `<a class="btn-primary" style="min-height:30px;padding:0.2rem 0.7rem;font-size:0.75rem;" href="/api/backups/local/${encodeURIComponent(f.db_name)}/${encodeURIComponent(f.filename)}">📥 Descargar</a>` : '<span style="color:var(--sos-muted);font-size:0.75rem;">Solo consulta</span>'}</td>
+                    </tr>`).join('');
+            }
+
+            const runs = d.backup_runs || [];
+            const rTbody = document.getElementById('clRunsTbody');
+            if (!runs.length) {
+                rTbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">Sin ejecuciones programadas registradas aún para tus bases de datos.</td></tr>';
+            } else {
+                rTbody.innerHTML = runs.map(r => {
+                    const mb = r.size_bytes ? `${(r.size_bytes / (1024*1024)).toFixed(2)} MB` : '--';
+                    const st = r.status === 'ok' ? '<span class="pill pill-ok">OK</span>' : (r.status === 'partial' ? '<span class="pill pill-warn">PARCIAL</span>' : '<span class="pill pill-err">FALLIDO</span>');
+                    const rt = r.restore_tested ? (r.restore_ok ? `<span style="color:#065f46;font-weight:600;">✅ ${esc(r.restore_detail)}</span>` : `<span style="color:#991b1b;">❌ ${esc(r.restore_detail)}</span>`) : '--';
+                    return `<tr><td style="font-size:0.75rem;">${fmtTs(r.started_at)}</td><td><strong>${esc(r.db_name)}</strong></td><td>${esc(r.filename || '--')} (${mb})</td><td style="font-size:0.76rem;">${rt}</td><td>${st}</td></tr>`;
+                }).join('');
+            }
+        }
+
+        async function downloadImmediateBackup(dbName, fmt, pgContainer, btn) {
+            const orig = btn.innerText;
+            btn.disabled = true; btn.innerText = '⏳ Generando backup...';
+            try {
+                const pgP = pgContainer ? `&pg_container=${encodeURIComponent(pgContainer)}` : '';
+                const res = await fetch(`/api/databases/${encodeURIComponent(dbName)}/backup?fmt=${encodeURIComponent(fmt)}${pgP}`);
+                if (!res.ok) {
+                    const err = await res.json().catch(() => ({detail: `Error HTTP ${res.status}`}));
+                    alert(err.detail || err.message || 'No se pudo generar el backup.');
+                    return;
+                }
+                const blob = await res.blob();
+                const cd = res.headers.get('content-disposition') || '';
+                const m = cd.match(/filename="?([^"]+)"?/i);
+                const fname = m ? m[1] : `${dbName}.${fmt}`;
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = fname;
+                document.body.appendChild(a); a.click(); a.remove();
+                URL.revokeObjectURL(url);
+            } catch (e) {
+                alert('Error de red al descargar backup: ' + e.message);
+            } finally {
+                btn.disabled = false; btn.innerText = orig;
+            }
+        }
+
+        async function loadClientCert() {
+            const res = await fetch('/api/compliance/overview');
+            if (!res.ok) return;
+            const d = await res.json();
+            const m = d.matrix || {};
+            document.getElementById('clCertGlobal').innerText = `${m.global_score_pct ?? 0}%`;
+            document.getElementById('clCertSub').innerText = `${m.counts?.passed ?? 0} de ${m.counts?.total ?? 0} controles óptimos`;
+            document.getElementById('clCertSha').innerText = `SHA-256: ${(m.evidence_sha256 || '').slice(0, 16)}…`;
+
+            const cardsEl = document.getElementById('clCertCards');
+            const fws = Object.values(m.frameworks || {});
+            cardsEl.innerHTML = `
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">🏆 Índice Global</span></div>
+                    <div class="kpi-value">${m.global_score_pct ?? 0}%</div>
+                    <div class="kpi-sub">${m.counts?.passed ?? 0}/${m.counts?.total ?? 0} controles óptimos</div>
+                </div>` + fws.map(fw => `
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">${esc(fw.name)}</span></div>
+                    <div class="kpi-value">${fw.score_pct}%</div>
+                    <div class="kpi-sub">${fw.passed} cumple • ${fw.partial} parcial • ${fw.failed} brecha</div>
+                </div>`).join('');
+
+            const tbody = document.getElementById('clCertTbody');
+            tbody.innerHTML = (m.controls || []).map(c => {
+                const b = c.status === 'pass' ? '<span class="pill pill-ok">CUMPLE</span>' : (c.status === 'warn' ? '<span class="pill pill-warn">PARCIAL</span>' : '<span class="pill pill-err">BRECHA</span>');
+                return `<tr><td><code>${esc(c.id)}</code></td><td style="font-size:0.76rem;">${esc(c.layer)}</td><td><strong>${esc(c.title)}</strong></td><td>${b}</td><td style="font-size:0.76rem;color:#4e4640;">${esc(c.evidence)}</td></tr>`;
+            }).join('');
+        }
+
+        function downloadClientCert(fmt) {
+            const fw = document.getElementById('clCertFw')?.value || '';
+            window.open(`/api/compliance/report?fmt=${encodeURIComponent(fmt)}&framework=${encodeURIComponent(fw)}`, '_blank');
+        }
+
+        async function loadClientNotify() {
+            const res = await fetch('/api/client/notifications');
+            if (!res.ok) return;
+            const d = await res.json();
+            const c = d.config || {};
+            document.getElementById('clNtfBackups').checked = c.notify_backups !== false;
+            document.getElementById('clNtfUptime').checked = c.notify_uptime_ssl !== false;
+            document.getElementById('clTgEn').checked = !!c.telegram_enabled;
+            document.getElementById('clTgTok').value = c.telegram_bot_token || '';
+            document.getElementById('clTgChat').value = c.telegram_chat_id || '';
+            document.getElementById('clWhEn').checked = !!c.webhook_enabled;
+            document.getElementById('clWhUrl').value = c.webhook_url || '';
+            document.getElementById('clWhSec').value = c.webhook_secret || '';
+            document.getElementById('clSmEn').checked = !!c.smtp_enabled;
+            document.getElementById('clSmHost').value = c.smtp_host || '';
+            document.getElementById('clSmPort').value = c.smtp_port ?? 587;
+            document.getElementById('clSmUser').value = c.smtp_user || '';
+            document.getElementById('clSmPass').value = c.smtp_password || '';
+            document.getElementById('clSmFrom').value = c.smtp_from || '';
+            document.getElementById('clSmTo').value = c.smtp_to || '';
+        }
+
+        async function saveClientNotify(btn) {
+            const fb = document.getElementById('clNtfFb');
+            fb.style.display = 'none';
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/client/notifications', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        current_password: document.getElementById('clNtfCurPass').value,
+                        config: {
+                            notify_backups: document.getElementById('clNtfBackups').checked,
+                            notify_uptime_ssl: document.getElementById('clNtfUptime').checked,
+                            telegram_enabled: document.getElementById('clTgEn').checked,
+                            telegram_bot_token: document.getElementById('clTgTok').value.trim(),
+                            telegram_chat_id: document.getElementById('clTgChat').value.trim(),
+                            webhook_enabled: document.getElementById('clWhEn').checked,
+                            webhook_url: document.getElementById('clWhUrl').value.trim(),
+                            webhook_secret: document.getElementById('clWhSec').value.trim(),
+                            smtp_enabled: document.getElementById('clSmEn').checked,
+                            smtp_host: document.getElementById('clSmHost').value.trim(),
+                            smtp_port: parseInt(document.getElementById('clSmPort').value || '587', 10),
+                            smtp_user: document.getElementById('clSmUser').value.trim(),
+                            smtp_password: document.getElementById('clSmPass').value,
+                            smtp_from: document.getElementById('clSmFrom').value.trim(),
+                            smtp_to: document.getElementById('clSmTo').value.trim(),
+                        }
+                    })
+                });
+                const d = await res.json().catch(() => ({ok: false, message: `Error HTTP ${res.status}`}));
+                fb.style.display = 'block';
+                fb.style.background = (res.ok && d.ok) ? '#ecfdf5' : '#fde8e8';
+                fb.style.color = (res.ok && d.ok) ? '#065f46' : '#9b1c1c';
+                fb.innerText = d.message || d.detail || 'Error guardando.';
+                if (res.ok && d.ok) document.getElementById('clNtfCurPass').value = '';
+            } finally { btn.disabled = false; }
+        }
+
+        async function testClientNotify(btn) {
+            const orig = btn.innerText;
+            btn.disabled = true; btn.innerText = '⏳ Enviando...';
+            try {
+                const res = await fetch('/api/client/notifications/test', {method: 'POST'});
+                const d = await res.json().catch(() => ({ok: false, message: `Error HTTP ${res.status}`}));
+                alert(d.message || d.detail || 'Prueba finalizada.');
+            } finally { btn.disabled = false; btn.innerText = orig; }
+        }
+
+        async function loadAccountMe() {
+            const res = await fetch('/api/account/me');
+            if (!res.ok) return;
+            const d = await res.json();
+            const u = d.user || {};
+            const box = document.getElementById('acc2faBox');
+            if (u.totp_enabled) {
+                box.innerHTML = `
+                    <div style="margin-bottom:0.65rem;"><span class="pill pill-ok">2FA ACTIVO</span> Tu cuenta está protegida con autenticador TOTP.</div>
+                    <form onsubmit="event.preventDefault();return false;" style="display:flex;flex-direction:column;gap:0.6rem;">
+                        <div class="field-group"><label>Tu contraseña actual:</label><input type="password" id="disMy2faPw" autocomplete="current-password"></div>
+                        <div class="field-group"><label>Código 2FA o de respaldo:</label><input type="text" id="disMy2faCode" placeholder="000000"></div>
+                        <div><button type="button" class="btn-secondary" style="color:#b91c1c;" onclick="disableMy2fa(this)">Desactivar 2FA</button></div>
+                    </form>`;
+            } else {
+                box.innerHTML = `
+                    <div style="margin-bottom:0.7rem;"><span class="pill pill-warn">INACTIVO</span> Activa 2FA con Google Authenticator o Authy para mayor seguridad.</div>
+                    <button type="button" class="btn-primary" onclick="startMy2faSetup()">🔐 Configurar 2FA (QR)</button>`;
+            }
+
+            const tbody = document.getElementById('accSessTbody');
+            tbody.innerHTML = (d.active_sessions || []).map(s => `
+                <tr>
+                    <td><strong>${esc(s.device)}</strong></td>
+                    <td><code>${esc(s.ip)}</code></td>
+                    <td style="font-size:0.75rem;">${fmtTs(s.last_seen)}</td>
+                    <td>${s.is_current ? '<span class="pill pill-ok">Sesión actual</span>' : '<span class="pill">Activa</span>'}</td>
+                </tr>`).join('');
+        }
+
+        async function changeMyPassword(btn) {
+            const fb = document.getElementById('accPwFb');
+            fb.style.display = 'none';
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/account/password', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        current_password: document.getElementById('accCurPw').value,
+                        new_password: document.getElementById('accNewPw').value,
+                    })
+                });
+                const d = await res.json().catch(() => ({ok: false, message: 'Error'}));
+                fb.style.display = 'block';
+                fb.style.background = (res.ok && d.ok) ? '#ecfdf5' : '#fde8e8';
+                fb.style.color = (res.ok && d.ok) ? '#065f46' : '#9b1c1c';
+                fb.innerText = d.message || d.detail;
+                if (res.ok && d.ok) { document.getElementById('accCurPw').value = ''; document.getElementById('accNewPw').value = ''; }
+            } finally { btn.disabled = false; }
+        }
+
+        async function startMy2faSetup() {
+            const res = await fetch('/api/account/2fa/setup', {method: 'POST'});
+            const d = await res.json();
+            if (!res.ok || !d.ok) { alert('No se pudo generar el QR.'); return; }
+            document.getElementById('acc2faBox').innerHTML = `
+                <div style="display:flex;justify-content:center;padding:0.5rem;background:#faf8f6;border-radius:10px;margin-bottom:0.5rem;">${d.qr_svg}</div>
+                <div style="text-align:center;font-size:0.78rem;margin-bottom:0.6rem;">Clave manual: <strong>${esc(d.secret)}</strong></div>
+                <form onsubmit="event.preventDefault();return false;" style="display:flex;flex-direction:column;gap:0.6rem;">
+                    <div class="field-group"><label>Código de 6 dígitos:</label><input type="text" id="enMy2faCode" placeholder="000000"></div>
+                    <div class="field-group"><label>Tu contraseña actual:</label><input type="password" id="enMy2faPw" autocomplete="current-password"></div>
+                    <div><button type="button" class="btn-primary" onclick="enableMy2fa(this)">Confirmar y Activar 2FA</button></div>
+                </form>`;
+        }
+
+        async function enableMy2fa(btn) {
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/account/2fa/enable', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        code: document.getElementById('enMy2faCode').value.trim(),
+                        current_password: document.getElementById('enMy2faPw').value,
+                    })
+                });
+                const d = await res.json();
+                if (!res.ok || !d.ok) { alert(d.message || 'Error'); return; }
+                alert('2FA Activado. Guarda tus códigos de respaldo:\n\n' + (d.backup_codes || []).join('\n'));
+                loadAccountMe();
+            } finally { btn.disabled = false; }
+        }
+
+        async function disableMy2fa(btn) {
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/account/2fa/disable', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        current_password: document.getElementById('disMy2faPw').value,
+                        code: document.getElementById('disMy2faCode').value.trim(),
+                    })
+                });
+                const d = await res.json();
+                alert(d.message || 'Resultado');
+                if (res.ok && d.ok) loadAccountMe();
+            } finally { btn.disabled = false; }
+        }
+
+        async function revokeMyOtherSessions() {
+            const res = await fetch('/api/account/sessions/revoke-others', {method: 'POST'});
+            const d = await res.json();
+            alert(d.message || 'Listo.');
+            loadAccountMe();
+        }
+
+        document.addEventListener('DOMContentLoaded', () => { loadClientOverview(); });
+    </script>
+</body>
+</html>

@@ -237,6 +237,7 @@ def report_incident(
     )
     if should_notify:
         dispatch_notification("incident_opened", severity, target, title, detail)
+        _notify_clients_for_event("incident_opened", severity, target, title, detail)
         storage.mark_incident_notified(inc["id"])
     return inc
 
@@ -248,4 +249,174 @@ def resolve_incident_if_open(incident_key: str, resolution_title: str, resolutio
     duration_min = max(1, int((resolved["resolved_at"] - resolved["opened_at"]) / 60))
     full_detail = f"{resolution_detail} (Duración: ~{duration_min} min)"
     dispatch_notification("resolved", "info", resolved["target"], resolution_title, full_detail)
+    _notify_clients_for_event("resolved", "info", resolved["target"], resolution_title, full_detail)
     return True
+
+
+# --- Notificaciones Independientes por Cliente ---
+
+DEFAULT_CLIENT_NOTIFY_CONFIG: Dict[str, Any] = {
+    "telegram_enabled": False,
+    "telegram_bot_token": "",
+    "telegram_chat_id": "",
+    "webhook_enabled": False,
+    "webhook_url": "",
+    "webhook_secret": "",
+    "smtp_enabled": False,
+    "smtp_host": "",
+    "smtp_port": 587,
+    "smtp_user": "",
+    "smtp_password": "",
+    "smtp_from": "",
+    "smtp_to": "",
+    "smtp_tls": True,
+    "notify_backups": True,
+    "notify_uptime_ssl": True,
+}
+
+
+def get_client_notify_config(client_id: int, mask_secrets: bool = False) -> Dict[str, Any]:
+    raw = storage.get_client_notify_config_raw(client_id)
+    cfg = dict(DEFAULT_CLIENT_NOTIFY_CONFIG)
+    if raw:
+        try:
+            saved = json.loads(raw)
+            if isinstance(saved, dict):
+                cfg.update(saved)
+        except Exception:
+            pass
+    if mask_secrets:
+        for secret_field in ("telegram_bot_token", "webhook_secret", "smtp_password"):
+            val = str(cfg.get(secret_field) or "")
+            if val:
+                cfg[secret_field] = ("••••••••" + val[-4:]) if len(val) > 6 else "••••••••"
+    return cfg
+
+
+def save_client_notify_config(client_id: int, incoming: Dict[str, Any]) -> Dict[str, Any]:
+    current = get_client_notify_config(client_id, mask_secrets=False)
+    for k in DEFAULT_CLIENT_NOTIFY_CONFIG:
+        if k not in incoming:
+            continue
+        val = incoming[k]
+        if k in ("telegram_bot_token", "webhook_secret", "smtp_password") and isinstance(val, str) and val.startswith("••••"):
+            continue
+        if isinstance(DEFAULT_CLIENT_NOTIFY_CONFIG[k], bool):
+            current[k] = bool(val)
+        elif isinstance(DEFAULT_CLIENT_NOTIFY_CONFIG[k], int):
+            try:
+                current[k] = int(val)
+            except (ValueError, TypeError):
+                pass
+        else:
+            current[k] = str(val or "").strip()
+    storage.save_client_notify_config_raw(client_id, json.dumps(current))
+    return get_client_notify_config(client_id, mask_secrets=True)
+
+
+def dispatch_client_notification(
+    client_id: int,
+    event_type: str,
+    severity: str,
+    target: str,
+    title: str,
+    detail: str,
+) -> List[Tuple[str, bool, str]]:
+    cfg = get_client_notify_config(client_id, mask_secrets=False)
+    if not any(cfg.get(k) for k in ("telegram_enabled", "webhook_enabled", "smtp_enabled")):
+        return []
+    cl = storage.get_client(client_id)
+    label = (cl.get("name") if cl else "") or f"Cliente #{client_id}"
+    icon = "🚨" if severity == "critical" else ("✅" if event_type in ("resolved", "backup_ok", "test") else "⚠️")
+    ts_str = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
+
+    tg_text = (
+        f"{icon} <b>{title}</b>\n"
+        f"• <b>Cliente:</b> {label}\n"
+        f"• <b>Servicio:</b> <code>{target}</code>\n"
+        f"• <b>Detalle:</b> {detail}\n"
+        f"• <b>Hora:</b> {ts_str}"
+    )
+    plain_text = (
+        f"{icon} {title}\n\n"
+        f"Cliente: {label}\n"
+        f"Servicio: {target}\n"
+        f"Detalle: {detail}\n"
+        f"Hora: {ts_str}\n"
+    )
+    webhook_data = {
+        "event": event_type,
+        "severity": severity,
+        "client_id": int(client_id),
+        "client_name": label,
+        "target": target,
+        "title": title,
+        "detail": detail,
+        "timestamp": int(time.time()),
+    }
+
+    results: List[Tuple[str, bool, str]] = []
+    if cfg.get("telegram_enabled"):
+        try:
+            _send_telegram(cfg, tg_text)
+            results.append(("telegram", True, "Enviado"))
+        except Exception as e:
+            results.append(("telegram", False, str(e)))
+    if cfg.get("webhook_enabled"):
+        try:
+            _send_webhook(cfg, webhook_data)
+            results.append(("webhook", True, "Enviado"))
+        except Exception as e:
+            results.append(("webhook", False, str(e)))
+    if cfg.get("smtp_enabled"):
+        try:
+            _send_smtp(cfg, f"[{label}] {title}", plain_text)
+            results.append(("smtp", True, "Enviado"))
+        except Exception as e:
+            results.append(("smtp", False, str(e)))
+    return results
+
+
+def notify_clients_for_db(db_name: str, event_type: str, severity: str, title: str, detail: str) -> None:
+    try:
+        for cl in storage.find_clients_by_db_name(db_name):
+            cid = int(cl["id"])
+            cfg = get_client_notify_config(cid, mask_secrets=False)
+            if not cfg.get("notify_backups", True):
+                continue
+            dispatch_client_notification(cid, event_type, severity, db_name, title, detail)
+    except Exception as exc:
+        _logger.warning("Error despachando alerta de BD a cliente: %s", exc)
+
+
+def _notify_clients_for_event(event_type: str, severity: str, target: str, title: str, detail: str) -> None:
+    """Enruta alertas de BDs o dominios hacia los clientes dueños correspondientes."""
+    try:
+        matched_ids = set()
+        # 1. Coincidencia directa por nombre de BD
+        for cl in storage.find_clients_by_db_name(target):
+            matched_ids.add(int(cl["id"]))
+
+        # 2. Coincidencia por dominio asociado en Nginx o domain_override
+        if not matched_ids and "." in str(target or ""):
+            import discovery
+            db_to_dom = discovery.parse_nginx_domain_mapping().get("db_to_domain", {})
+            clean_target = str(target).lower().strip()
+            for link in storage.list_all_client_db_links():
+                if not link.get("client_active"):
+                    continue
+                dom = (link.get("domain_override") or db_to_dom.get(link["db_name"]) or "").lower().strip()
+                dom = dom.replace("https://", "").replace("http://", "").split("/")[0]
+                if dom and (dom == clean_target or clean_target.endswith("." + dom) or dom.endswith("." + clean_target)):
+                    matched_ids.add(int(link["client_id"]))
+
+        for cid in matched_ids:
+            cfg = get_client_notify_config(cid, mask_secrets=False)
+            is_bkp = "respaldo" in title.lower() or "backup" in title.lower()
+            if is_bkp and not cfg.get("notify_backups", True):
+                continue
+            if not is_bkp and not cfg.get("notify_uptime_ssl", True):
+                continue
+            dispatch_client_notification(cid, event_type, severity, target, title, detail)
+    except Exception as exc:
+        _logger.warning("Error enrutando alerta a cliente para '%s': %s", target, exc)

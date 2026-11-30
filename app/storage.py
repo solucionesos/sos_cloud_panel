@@ -231,8 +231,75 @@ def init_db() -> None:
                     UNIQUE(host_path, sha256)
                 );
                 CREATE INDEX IF NOT EXISTS idx_fs_findings_status ON filestore_findings(status, detected_at DESC);
+
+                CREATE TABLE IF NOT EXISTS clients (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    nit TEXT NOT NULL DEFAULT '',
+                    contact_email TEXT NOT NULL DEFAULT '',
+                    notes TEXT NOT NULL DEFAULT '',
+                    active INTEGER NOT NULL DEFAULT 1,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS client_databases (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    client_id INTEGER NOT NULL,
+                    db_name TEXT NOT NULL,
+                    pg_container TEXT NOT NULL DEFAULT '',
+                    domain_override TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    UNIQUE(client_id, db_name),
+                    FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_client_dbs_client ON client_databases(client_id);
+                CREATE INDEX IF NOT EXISTS idx_client_dbs_name ON client_databases(db_name);
+
+                CREATE TABLE IF NOT EXISTS panel_users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    display_name TEXT NOT NULL DEFAULT '',
+                    email TEXT NOT NULL DEFAULT '',
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'client_admin',
+                    client_id INTEGER,
+                    permissions_json TEXT NOT NULL DEFAULT '{}',
+                    active INTEGER NOT NULL DEFAULT 1,
+                    totp_enabled INTEGER NOT NULL DEFAULT 0,
+                    totp_secret TEXT NOT NULL DEFAULT '',
+                    totp_backup_hashes TEXT NOT NULL DEFAULT '[]',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    last_login_at INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_panel_users_client ON panel_users(client_id);
+
+                CREATE TABLE IF NOT EXISTS client_notify_configs (
+                    client_id INTEGER PRIMARY KEY,
+                    config_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at INTEGER NOT NULL,
+                    FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS client_backup_policies (
+                    client_id INTEGER PRIMARY KEY,
+                    use_custom INTEGER NOT NULL DEFAULT 0,
+                    policy_json TEXT NOT NULL DEFAULT '{}',
+                    updated_at INTEGER NOT NULL,
+                    FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE CASCADE
+                );
                 """
             )
+            # Migración segura de columnas multi-usuario en sessions
+            existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "user_id" not in existing_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN user_id INTEGER")
+            if "role" not in existing_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN role TEXT NOT NULL DEFAULT 'superadmin'")
+            if "client_id" not in existing_cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN client_id INTEGER")
             conn.commit()
             _initialized = True
         finally:
@@ -267,16 +334,24 @@ def delete_setting(key: str) -> None:
 
 # --- Sessions ---
 
-def create_session(sid: str, username: str, ip: str, user_agent: str) -> None:
+def create_session(
+    sid: str,
+    username: str,
+    ip: str,
+    user_agent: str,
+    user_id: Optional[int] = None,
+    role: str = "superadmin",
+    client_id: Optional[int] = None,
+) -> None:
     now = int(time.time())
     ua = (user_agent or "Unknown")[:250]
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT INTO sessions (sid, username, ip, user_agent, created_at, last_seen, revoked)
-            VALUES (?, ?, ?, ?, ?, ?, 0)
+            INSERT INTO sessions (sid, username, ip, user_agent, created_at, last_seen, revoked, user_id, role, client_id)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
             """,
-            (sid, username, ip, ua, now, now),
+            (sid, username, ip, ua, now, now, user_id, role, client_id),
         )
 
 
@@ -284,7 +359,7 @@ def get_valid_session(sid: str, max_age_seconds: int = 86400 * 7) -> Optional[Di
     now = int(time.time())
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT sid, username, ip, user_agent, created_at, last_seen, revoked FROM sessions WHERE sid = ?",
+            "SELECT sid, username, ip, user_agent, created_at, last_seen, revoked, user_id, role, client_id FROM sessions WHERE sid = ?",
             (sid,),
         ).fetchone()
         if not row:
@@ -305,24 +380,47 @@ def revoke_session(sid: str) -> bool:
         return cur.rowcount > 0
 
 
-def revoke_other_sessions(current_sid: str) -> int:
+def revoke_user_sessions(username: str) -> int:
     with get_conn() as conn:
-        cur = conn.execute("UPDATE sessions SET revoked = 1 WHERE sid != ? AND revoked = 0", (current_sid,))
+        cur = conn.execute("UPDATE sessions SET revoked = 1 WHERE username = ? AND revoked = 0", (username,))
         return cur.rowcount
 
 
-def list_active_sessions(max_age_seconds: int = 86400 * 7) -> List[Dict[str, Any]]:
+def revoke_other_sessions(current_sid: str, username: Optional[str] = None) -> int:
+    with get_conn() as conn:
+        if username:
+            cur = conn.execute(
+                "UPDATE sessions SET revoked = 1 WHERE sid != ? AND username = ? AND revoked = 0",
+                (current_sid, username),
+            )
+        else:
+            cur = conn.execute("UPDATE sessions SET revoked = 1 WHERE sid != ? AND revoked = 0", (current_sid,))
+        return cur.rowcount
+
+
+def list_active_sessions(max_age_seconds: int = 86400 * 7, username: Optional[str] = None) -> List[Dict[str, Any]]:
     cutoff = int(time.time()) - max_age_seconds
     with get_conn() as conn:
-        rows = conn.execute(
-            """
-            SELECT sid, username, ip, user_agent, created_at, last_seen
-            FROM sessions
-            WHERE revoked = 0 AND created_at >= ?
-            ORDER BY last_seen DESC
-            """,
-            (cutoff,),
-        ).fetchall()
+        if username:
+            rows = conn.execute(
+                """
+                SELECT sid, username, ip, user_agent, created_at, last_seen, role, client_id
+                FROM sessions
+                WHERE revoked = 0 AND created_at >= ? AND username = ?
+                ORDER BY last_seen DESC
+                """,
+                (cutoff, username),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT sid, username, ip, user_agent, created_at, last_seen, role, client_id
+                FROM sessions
+                WHERE revoked = 0 AND created_at >= ?
+                ORDER BY last_seen DESC
+                """,
+                (cutoff,),
+            ).fetchall()
         return [dict(r) for r in rows]
 
 
@@ -1062,3 +1160,347 @@ def purge_expired_data(session_max_age: int = 86400 * 7, audit_retention_days: i
         c5 = conn.execute("DELETE FROM backup_runs WHERE status != 'running' AND started_at < ?", (backups_hist_cutoff,)).rowcount
         c6 = conn.execute("DELETE FROM threat_events WHERE ts < ?", (threats_cutoff,)).rowcount
     return {"purged_sessions": c1, "purged_audit_logs": c2, "purged_uptime": c3, "purged_incidents": c4, "purged_backup_runs": c5, "purged_threats": c6}
+
+
+# --- Clientes, Bases de Datos Vinculadas y Usuarios Multi-Perfil ---
+
+def list_clients() -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        clients = [dict(r) for r in conn.execute("SELECT * FROM clients ORDER BY name COLLATE NOCASE ASC").fetchall()]
+        dbs = [dict(r) for r in conn.execute("SELECT * FROM client_databases ORDER BY db_name COLLATE NOCASE ASC").fetchall()]
+        users = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, username, display_name, email, role, client_id, permissions_json, active, totp_enabled, created_at, last_login_at "
+                "FROM panel_users ORDER BY username COLLATE NOCASE ASC"
+            ).fetchall()
+        ]
+        bkp_pols = {r["client_id"]: dict(r) for r in conn.execute("SELECT * FROM client_backup_policies").fetchall()}
+        ntf_cfgs = {r["client_id"]: dict(r) for r in conn.execute("SELECT * FROM client_notify_configs").fetchall()}
+
+    db_by_client: Dict[int, List[Dict[str, Any]]] = {}
+    for d in dbs:
+        db_by_client.setdefault(int(d["client_id"]), []).append(d)
+    usr_by_client: Dict[int, List[Dict[str, Any]]] = {}
+    for u in users:
+        if u["client_id"] is not None:
+            usr_by_client.setdefault(int(u["client_id"]), []).append(u)
+
+    for c in clients:
+        cid = int(c["id"])
+        c["databases"] = db_by_client.get(cid, [])
+        c["users"] = usr_by_client.get(cid, [])
+        bp = bkp_pols.get(cid)
+        c["backup_use_custom"] = bool(bp and bp.get("use_custom"))
+        c["has_notify_config"] = cid in ntf_cfgs
+    return clients
+
+
+def get_client(client_id: int) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM clients WHERE id = ?", (int(client_id),)).fetchone()
+        if not row:
+            return None
+        c = dict(row)
+        c["databases"] = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM client_databases WHERE client_id = ? ORDER BY db_name COLLATE NOCASE ASC",
+                (int(client_id),),
+            ).fetchall()
+        ]
+        return c
+
+
+def create_client(name: str, nit: str = "", contact_email: str = "", notes: str = "", active: bool = True) -> int:
+    now = int(time.time())
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO clients (name, nit, contact_email, notes, active, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (name.strip()[:160], nit.strip()[:60], contact_email.strip()[:160], notes.strip()[:500], 1 if active else 0, now, now),
+        )
+        return int(cur.lastrowid)
+
+
+def update_client(client_id: int, name: str, nit: str = "", contact_email: str = "", notes: str = "", active: bool = True) -> bool:
+    now = int(time.time())
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE clients
+            SET name = ?, nit = ?, contact_email = ?, notes = ?, active = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (name.strip()[:160], nit.strip()[:60], contact_email.strip()[:160], notes.strip()[:500], 1 if active else 0, now, int(client_id)),
+        )
+        return cur.rowcount > 0
+
+
+def delete_client(client_id: int) -> bool:
+    with get_conn() as conn:
+        # Revocar sesiones de usuarios de este cliente
+        conn.execute("UPDATE sessions SET revoked = 1 WHERE client_id = ?", (int(client_id),))
+        cur = conn.execute("DELETE FROM clients WHERE id = ?", (int(client_id),))
+        return cur.rowcount > 0
+
+
+def set_client_databases(client_id: int, db_items: List[Dict[str, str]]) -> None:
+    now = int(time.time())
+    with get_conn() as conn:
+        conn.execute("DELETE FROM client_databases WHERE client_id = ?", (int(client_id),))
+        for item in db_items:
+            db_name = str(item.get("db_name") or "").strip()
+            if not db_name:
+                continue
+            pg_c = str(item.get("pg_container") or "").strip()
+            dom = str(item.get("domain_override") or "").strip()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO client_databases (client_id, db_name, pg_container, domain_override, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (int(client_id), db_name[:120], pg_c[:120], dom[:200], now),
+            )
+
+
+def get_client_databases(client_id: int) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM client_databases WHERE client_id = ? ORDER BY db_name COLLATE NOCASE ASC",
+            (int(client_id),),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def find_clients_by_db_name(db_name: str) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.*
+            FROM clients c
+            JOIN client_databases cd ON cd.client_id = c.id
+            WHERE cd.db_name = ? AND c.active = 1
+            """,
+            (db_name,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def list_all_client_db_links() -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT cd.*, c.name AS client_name, c.active AS client_active
+            FROM client_databases cd
+            JOIN clients c ON c.id = cd.client_id
+            ORDER BY cd.db_name COLLATE NOCASE ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# --- Panel Users ---
+
+def get_panel_user_by_username(username: str) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM panel_users WHERE lower(username) = lower(?)", (username.strip(),)).fetchone()
+        return dict(row) if row else None
+
+
+def get_panel_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM panel_users WHERE id = ?", (int(user_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def list_panel_users(client_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        if client_id is not None:
+            rows = conn.execute(
+                """
+                SELECT u.id, u.username, u.display_name, u.email, u.role, u.client_id,
+                       u.permissions_json, u.active, u.totp_enabled, u.created_at, u.last_login_at,
+                       c.name AS client_name
+                FROM panel_users u
+                LEFT JOIN clients c ON c.id = u.client_id
+                WHERE u.client_id = ?
+                ORDER BY u.username COLLATE NOCASE ASC
+                """,
+                (int(client_id),),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT u.id, u.username, u.display_name, u.email, u.role, u.client_id,
+                       u.permissions_json, u.active, u.totp_enabled, u.created_at, u.last_login_at,
+                       c.name AS client_name
+                FROM panel_users u
+                LEFT JOIN clients c ON c.id = u.client_id
+                ORDER BY u.role ASC, u.username COLLATE NOCASE ASC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def create_panel_user(
+    username: str,
+    password_hash: str,
+    role: str,
+    client_id: Optional[int],
+    display_name: str = "",
+    email: str = "",
+    permissions_json: str = "{}",
+    active: bool = True,
+) -> int:
+    now = int(time.time())
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO panel_users (
+                username, display_name, email, password_hash, role, client_id,
+                permissions_json, active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                username.strip()[:80],
+                display_name.strip()[:120],
+                email.strip()[:160],
+                password_hash,
+                role,
+                client_id,
+                permissions_json,
+                1 if active else 0,
+                now,
+                now,
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def update_panel_user(
+    user_id: int,
+    display_name: Optional[str] = None,
+    email: Optional[str] = None,
+    role: Optional[str] = None,
+    client_id: Optional[int] = None,
+    set_client_id: bool = False,
+    permissions_json: Optional[str] = None,
+    active: Optional[bool] = None,
+    password_hash: Optional[str] = None,
+) -> bool:
+    fields: List[str] = ["updated_at = ?"]
+    params: List[Any] = [int(time.time())]
+    if display_name is not None:
+        fields.append("display_name = ?")
+        params.append(display_name.strip()[:120])
+    if email is not None:
+        fields.append("email = ?")
+        params.append(email.strip()[:160])
+    if role is not None:
+        fields.append("role = ?")
+        params.append(role)
+    if set_client_id:
+        fields.append("client_id = ?")
+        params.append(client_id)
+    if permissions_json is not None:
+        fields.append("permissions_json = ?")
+        params.append(permissions_json)
+    if active is not None:
+        fields.append("active = ?")
+        params.append(1 if active else 0)
+    if password_hash is not None:
+        fields.append("password_hash = ?")
+        params.append(password_hash)
+    params.append(int(user_id))
+    with get_conn() as conn:
+        cur = conn.execute(f"UPDATE panel_users SET {', '.join(fields)} WHERE id = ?", params)
+        if active is False:
+            row = conn.execute("SELECT username FROM panel_users WHERE id = ?", (int(user_id),)).fetchone()
+            if row:
+                conn.execute("UPDATE sessions SET revoked = 1 WHERE username = ?", (row["username"],))
+        return cur.rowcount > 0
+
+
+def update_panel_user_totp(user_id: int, enabled: bool, secret: str = "", backup_hashes_json: str = "[]") -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            UPDATE panel_users
+            SET totp_enabled = ?, totp_secret = ?, totp_backup_hashes = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (1 if enabled else 0, secret, backup_hashes_json, int(time.time()), int(user_id)),
+        )
+
+
+def touch_panel_user_login(user_id: int) -> None:
+    with get_conn() as conn:
+        conn.execute("UPDATE panel_users SET last_login_at = ? WHERE id = ?", (int(time.time()), int(user_id)))
+
+
+def delete_panel_user(user_id: int) -> bool:
+    with get_conn() as conn:
+        row = conn.execute("SELECT username FROM panel_users WHERE id = ?", (int(user_id),)).fetchone()
+        if row:
+            conn.execute("UPDATE sessions SET revoked = 1 WHERE username = ?", (row["username"],))
+        cur = conn.execute("DELETE FROM panel_users WHERE id = ?", (int(user_id),))
+        return cur.rowcount > 0
+
+
+# --- Client Notify & Backup Policies ---
+
+def get_client_notify_config_raw(client_id: int) -> str:
+    with get_conn() as conn:
+        row = conn.execute("SELECT config_json FROM client_notify_configs WHERE client_id = ?", (int(client_id),)).fetchone()
+        return row["config_json"] if row else ""
+
+
+def save_client_notify_config_raw(client_id: int, config_json: str) -> None:
+    now = int(time.time())
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO client_notify_configs (client_id, config_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(client_id) DO UPDATE SET config_json = excluded.config_json, updated_at = excluded.updated_at
+            """,
+            (int(client_id), config_json, now),
+        )
+
+
+def get_client_backup_policy_raw(client_id: int) -> Optional[Dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM client_backup_policies WHERE client_id = ?", (int(client_id),)).fetchone()
+        return dict(row) if row else None
+
+
+def save_client_backup_policy_raw(client_id: int, use_custom: bool, policy_json: str) -> None:
+    now = int(time.time())
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO client_backup_policies (client_id, use_custom, policy_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(client_id) DO UPDATE SET
+                use_custom = excluded.use_custom,
+                policy_json = excluded.policy_json,
+                updated_at = excluded.updated_at
+            """,
+            (int(client_id), 1 if use_custom else 0, policy_json, now),
+        )
+
+
+def list_custom_client_backup_policies() -> List[Dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT p.client_id, p.use_custom, p.policy_json, c.name AS client_name
+            FROM client_backup_policies p
+            JOIN clients c ON c.id = p.client_id
+            WHERE p.use_custom = 1 AND c.active = 1
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]

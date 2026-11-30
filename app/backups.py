@@ -16,6 +16,7 @@ from starlette.background import BackgroundTask
 
 import audit
 import discovery
+import rbac
 
 router = APIRouter()
 
@@ -193,9 +194,7 @@ def _run_pg_dump_to_file(
 
 @router.get("/api/databases/{db_name}/backup")
 def download_database_backup(request: Request, db_name: str, fmt: str = "zip", pg_container: str = ""):
-    from main import is_authenticated
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_db_access(request, db_name, perm_key="can_download_backups")
     if not DB_NAME_RE.match(db_name) or db_name in PROTECTED_DATABASES:
         raise HTTPException(status_code=400, detail="Nombre de base de datos inválido o protegido.")
     if fmt not in ("zip", "dump"):

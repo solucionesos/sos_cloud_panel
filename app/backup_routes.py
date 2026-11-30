@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 import audit
 import backup_manager
 import discovery
+import rbac
 import scheduler
 import security_auth
 import storage
@@ -19,9 +20,7 @@ PANEL_ADMIN_PASSWORD = os.environ.get("PANEL_ADMIN_PASSWORD", "admin")
 
 
 def _require_auth(request: Request) -> None:
-    from main import is_authenticated
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_admin(request)
 
 
 def _verify_master_key(request: Request, supplied_pw: str, action_name: str) -> None:
@@ -147,7 +146,7 @@ async def run_managed_backup_now(request: Request):
 
 @router.get("/api/backups/local/{db_name}/{filename}")
 def download_local_backup_file(request: Request, db_name: str, filename: str):
-    _require_auth(request)
+    rbac.require_db_access(request, db_name, perm_key="can_download_backups")
     safe_db = os.path.basename(db_name)
     safe_fn = os.path.basename(filename)
     if safe_db != db_name or safe_fn != filename or ".." in safe_fn:

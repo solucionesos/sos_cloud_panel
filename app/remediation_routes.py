@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 import audit
 import health_monitor
+import rbac
 import remediation
 import security_auth
 
@@ -16,9 +17,7 @@ PANEL_ADMIN_PASSWORD = os.environ.get("PANEL_ADMIN_PASSWORD", "admin")
 
 
 def _require_auth(request: Request) -> None:
-    from main import is_authenticated
-    if not is_authenticated(request):
-        raise HTTPException(status_code=401, detail="No autorizado")
+    rbac.require_admin(request)
 
 
 def _verify_master_key(request: Request, supplied_pw: str, action_name: str) -> None:
