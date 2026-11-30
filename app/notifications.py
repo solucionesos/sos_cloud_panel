@@ -397,15 +397,20 @@ def _notify_clients_for_event(event_type: str, severity: str, target: str, title
         for cl in storage.find_clients_by_db_name(target):
             matched_ids.add(int(cl["id"]))
 
-        # 2. Coincidencia por dominio asociado en Nginx o domain_override
+        # 2. Coincidencia por dominio asociado en Nginx, web.base.url de Odoo o domain_override
         if not matched_ids and "." in str(target or ""):
             import discovery
             db_to_dom = discovery.parse_nginx_domain_mapping().get("db_to_domain", {})
+            scans_map = storage.get_all_security_scans()
             clean_target = str(target).lower().strip()
+            scan_db = str((scans_map.get(clean_target) or {}).get("db_name") or "")
             for link in storage.list_all_client_db_links():
                 if not link.get("client_active"):
                     continue
-                dom = (link.get("domain_override") or db_to_dom.get(link["db_name"]) or "").lower().strip()
+                if scan_db and link["db_name"] == scan_db:
+                    matched_ids.add(int(link["client_id"]))
+                    continue
+                dom = (link.get("domain_override") or db_to_dom.get(link["db_name"]) or f"{link['db_name']}.{discovery.DEFAULT_BASE_DOMAIN}").lower().strip()
                 dom = dom.replace("https://", "").replace("http://", "").split("/")[0]
                 if dom and (dom == clean_target or clean_target.endswith("." + dom) or dom.endswith("." + clean_target)):
                     matched_ids.add(int(link["client_id"]))

@@ -36,12 +36,28 @@ def _resolve_client_scope(client_id: int) -> Optional[Dict[str, Any]]:
     db_rows = cl.get("databases") or []
     db_names = [str(r["db_name"]) for r in db_rows if r.get("db_name")]
     nginx_map = discovery.parse_nginx_domain_mapping().get("db_to_domain", {})
+    discovered = discovery.discover_odoo_databases(nginx_map)
+    db_base_url = {str(d.get("name")): str(d.get("base_url") or "") for d in discovered if d.get("name")}
+    scans_map = storage.get_all_security_scans()
+
     domains: List[str] = []
-    for r in db_rows:
-        raw_dom = (r.get("domain_override") or nginx_map.get(r["db_name"]) or "").strip()
-        clean_dom = raw_dom.replace("https://", "").replace("http://", "").split("/")[0].lower()
+
+    def _add_dom(raw_url: str) -> None:
+        clean_dom = str(raw_url or "").strip().replace("https://", "").replace("http://", "").split("/")[0].lower()
         if clean_dom and clean_dom not in domains:
             domains.append(clean_dom)
+
+    for r in db_rows:
+        dbn = str(r.get("db_name") or "")
+        if not dbn:
+            continue
+        _add_dom(r.get("domain_override") or "")
+        _add_dom(db_base_url.get(dbn) or "")
+        _add_dom(nginx_map.get(dbn) or "")
+        for sc_dom, sc in scans_map.items():
+            if str(sc.get("db_name") or "") == dbn:
+                _add_dom(sc_dom)
+
     return {
         "client_id": int(cl["id"]),
         "name": cl["name"],
