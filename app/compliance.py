@@ -467,6 +467,13 @@ def render_printable_compliance_html(matrix: Dict[str, Any], framework_filter: s
         </div>
         """
 
+    import branding as _branding
+    _b = _branding.get_brand_config()
+    _primary = _b["primary"]
+    _secondary = _b["secondary"]
+    _brand_name = _b["name"]
+    _panel_title = _b["panel_title"]
+
     return f"""<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -474,19 +481,19 @@ def render_printable_compliance_html(matrix: Dict[str, Any], framework_filter: s
     <title>{html.escape(doc_title)}</title>
     <style>
         body {{ font-family: 'Segoe UI', Roboto, Arial, sans-serif; color: #1f2937; margin: 0; padding: 28px; background: #f9fafb; }}
-        .sheet {{ max-width: 1050px; margin: 0 auto; background: #fff; padding: 34px 38px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border-top: 6px solid #E17726; }}
+        .sheet {{ max-width: 1050px; margin: 0 auto; background: #fff; padding: 34px 38px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); border-top: 6px solid {_primary}; }}
         .head {{ display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #f3f4f6; padding-bottom: 18px; margin-bottom: 22px; }}
-        h1 {{ margin: 0; font-size: 22px; color: #51344D; }}
+        h1 {{ margin: 0; font-size: 22px; color: {_secondary}; }}
         .sub {{ font-size: 13px; color: #6b7280; margin-top: 4px; }}
         .score-big {{ text-align: right; }}
-        .score-num {{ font-size: 34px; font-weight: 800; color: #E17726; line-height: 1; }}
+        .score-num {{ font-size: 34px; font-weight: 800; color: {_primary}; line-height: 1; }}
         .fw-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }}
         .fw-box {{ border: 1px solid #e5e7eb; border-radius: 10px; padding: 12px 14px; background: #fcfaf8; }}
-        .fw-name {{ font-size: 12px; font-weight: 700; color: #51344D; }}
+        .fw-name {{ font-size: 12px; font-weight: 700; color: {_secondary}; }}
         .fw-pct {{ font-size: 24px; font-weight: 800; color: #111827; margin: 4px 0; }}
         .fw-meta {{ font-size: 11px; color: #6b7280; }}
         table {{ width: 100%; border-collapse: collapse; font-size: 12.5px; }}
-        th {{ background: #51344D; color: #fff; text-align: left; padding: 9px 10px; }}
+        th {{ background: {_secondary}; color: #fff; text-align: left; padding: 9px 10px; }}
         td {{ padding: 9px 10px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }}
         .badge {{ display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: 10.5px; font-weight: 700; }}
         .b-pass {{ background: #d1fae5; color: #065f46; }}
@@ -494,7 +501,7 @@ def render_printable_compliance_html(matrix: Dict[str, Any], framework_filter: s
         .b-fail {{ background: #fee2e2; color: #991b1b; }}
         .foot {{ margin-top: 22px; padding-top: 14px; border-top: 1px solid #e5e7eb; font-size: 11px; color: #6b7280; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
         .no-print {{ margin-bottom: 16px; text-align: right; max-width: 1050px; margin-left: auto; margin-right: auto; }}
-        .btn-print {{ background: #E17726; color: #fff; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; }}
+        .btn-print {{ background: {_primary}; color: #fff; border: none; padding: 9px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; }}
         @media print {{ body {{ background: #fff; padding: 0; }} .sheet {{ box-shadow: none; padding: 12px; }} .no-print {{ display: none; }} }}
     </style>
 </head>
@@ -506,7 +513,7 @@ def render_printable_compliance_html(matrix: Dict[str, Any], framework_filter: s
         <div class="head">
             <div>
                 <h1>{html.escape(main_heading)}</h1>
-                <div class="sub">Soluciones Open Source • Infraestructura: <strong>{html.escape(matrix['server'])}</strong></div>
+                <div class="sub">{html.escape(_brand_name)} • Infraestructura: <strong>{html.escape(matrix['server'])}</strong></div>
                 <div class="sub">{html.escape(subtitle)} • Generado: {html.escape(matrix['generated_at_utc'])}</div>
             </div>
             <div class="score-big">
@@ -529,7 +536,7 @@ def render_printable_compliance_html(matrix: Dict[str, Any], framework_filter: s
             <tbody>{rows_html}</tbody>
         </table>
         <div class="foot">
-            <span>Generado automáticamente por SOS Cloud Control Panel</span>
+            <span>Generado automáticamente por {html.escape(_panel_title)}</span>
             <span>Huella de integridad SHA-256: <code>{matrix['evidence_sha256']}</code></span>
         </div>
     </div>

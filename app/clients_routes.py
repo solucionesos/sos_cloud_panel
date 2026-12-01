@@ -533,7 +533,9 @@ def account_setup_2fa(request: Request):
         raise HTTPException(status_code=400, detail="Use el panel de Auditoría y 2FA.")
     secret = pyotp.random_base32()
     storage.set_setting(f"totp_pending_user_{user['id']}", secret)
-    uri = pyotp.totp.TOTP(secret).provisioning_uri(name=user["username"], issuer_name="SOS Cloud Portal")
+    import branding as _branding
+    issuer_portal = f"{_branding.get_brand_config()['short_name']} Cloud Portal"
+    uri = pyotp.totp.TOTP(secret).provisioning_uri(name=user["username"], issuer_name=issuer_portal)
     return JSONResponse({"ok": True, "secret": secret, "qr_svg": security_auth._generate_qr_svg(uri)})
 
 

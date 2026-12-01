@@ -8,8 +8,9 @@ set -euo pipefail
 #   ./deploy.sh --update                 # Solo git pull + reconstrucción de contenedor
 #   ./deploy.sh --non-interactive        # Despliegue desatendido con autodetección
 #   ./deploy.sh --non-interactive \
-#     --domain cloud2.tudominio.com \
-#     --nginx --ssl-email admin@tudominio.com
+#     --theme tacticaweb \
+#     --domain cloud.tacticaweb.com.co \
+#     --nginx --ssl-email proyectos@tacticaweb.com.co
 #   ./deploy.sh --skip-sso               # Omite configuración automática de SSO
 # ==============================================================================
 
@@ -32,6 +33,7 @@ SKIP_SSO=false
 SETUP_NGINX=false
 CLI_DOMAIN=""
 CLI_SSL_EMAIL=""
+CLI_THEME=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -57,6 +59,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --ssl-email)
       CLI_SSL_EMAIL="${2:-}"
+      shift 2
+      ;;
+    --theme)
+      CLI_THEME="${2:-}"
       shift 2
       ;;
     -h|--help)
@@ -130,6 +136,7 @@ else
   fi
 
   if [[ "$NON_INTERACTIVE" == "true" ]]; then
+    IN_THEME="${CLI_THEME:-${BRAND_THEME:-sos}}"
     IN_USER="${PANEL_ADMIN_USER:-admin}"
     if [[ -n "${PANEL_ADMIN_PASSWORD:-}" ]]; then
       IN_PASS="$PANEL_ADMIN_PASSWORD"
@@ -142,11 +149,22 @@ else
     IN_PG_PORT="${PG_PORT:-$DEFAULT_PG_PORT}"
     IN_PG_USER="${PG_USER:-odoo}"
     IN_PG_PASS="${PG_PASSWORD:-odoo}"
-    IN_DOMAIN="${DEFAULT_BASE_DOMAIN:-solucionesos.com}"
+    if [[ "${IN_THEME,,}" == "tacticaweb" || "${IN_THEME,,}" == "tactica-web" || "${IN_THEME,,}" == "tactica" ]]; then
+      DEFAULT_DOM="tacticaweb.com.co"
+      DEFAULT_BRAND="Táctica Web"
+    else
+      DEFAULT_DOM="solucionesos.com"
+      DEFAULT_BRAND="Soluciones Open Source"
+    fi
+    IN_DOMAIN="${DEFAULT_BASE_DOMAIN:-$DEFAULT_DOM}"
     IN_PANEL_DOMAIN="${CLI_DOMAIN:-${PANEL_DOMAIN:-cloud.${IN_DOMAIN}}}"
-    IN_BRAND="${BRAND_NAME:-Soluciones Open Source}"
+    IN_BRAND="${BRAND_NAME:-$DEFAULT_BRAND}"
     IN_PORT="${PANEL_PORT:-8095}"
   else
+    DEFAULT_THEME="${CLI_THEME:-${BRAND_THEME:-sos}}"
+    read -rp "Tema de identidad visual (sos / tacticaweb) [$DEFAULT_THEME]: " IN_THEME
+    IN_THEME="${IN_THEME:-$DEFAULT_THEME}"
+
     read -rp "Usuario administrador del panel [admin]: " IN_USER
     IN_USER="${IN_USER:-admin}"
 
@@ -178,15 +196,23 @@ else
     echo ""
     IN_PG_PASS="${IN_PG_PASS:-odoo}"
 
-    read -rp "Dominio base por defecto [solucionesos.com]: " IN_DOMAIN
-    IN_DOMAIN="${IN_DOMAIN:-solucionesos.com}"
+    if [[ "${IN_THEME,,}" == "tacticaweb" || "${IN_THEME,,}" == "tactica-web" || "${IN_THEME,,}" == "tactica" ]]; then
+      DEFAULT_DOM="tacticaweb.com.co"
+      DEFAULT_BRAND="Táctica Web"
+    else
+      DEFAULT_DOM="solucionesos.com"
+      DEFAULT_BRAND="Soluciones Open Source"
+    fi
+
+    read -rp "Dominio base por defecto [$DEFAULT_DOM]: " IN_DOMAIN
+    IN_DOMAIN="${IN_DOMAIN:-$DEFAULT_DOM}"
 
     DEFAULT_PANEL_DOM="${CLI_DOMAIN:-cloud.${IN_DOMAIN}}"
     read -rp "Dominio público de este panel [$DEFAULT_PANEL_DOM]: " IN_PANEL_DOMAIN
     IN_PANEL_DOMAIN="${IN_PANEL_DOMAIN:-$DEFAULT_PANEL_DOM}"
 
-    read -rp "Nombre de marca en la interfaz [Soluciones Open Source]: " IN_BRAND
-    IN_BRAND="${IN_BRAND:-Soluciones Open Source}"
+    read -rp "Nombre de marca en la interfaz [$DEFAULT_BRAND]: " IN_BRAND
+    IN_BRAND="${IN_BRAND:-$DEFAULT_BRAND}"
 
     read -rp "Puerto local del panel [8095]: " IN_PORT
     IN_PORT="${IN_PORT:-8095}"
@@ -204,6 +230,7 @@ else
 
   cat > .env <<EOF
 # Generado por deploy.sh el $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+BRAND_THEME=$IN_THEME
 PANEL_ADMIN_USER=$IN_USER
 PANEL_ADMIN_PASSWORD=$IN_PASS
 PANEL_SESSION_SECRET=$SESSION_SECRET

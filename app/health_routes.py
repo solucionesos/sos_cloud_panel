@@ -182,11 +182,13 @@ async def save_notifications_settings(request: Request):
 @router.post("/api/notifications/test")
 def test_notifications_channels(request: Request):
     _require_auth(request)
+    import branding as _branding
+    brand_title = _branding.get_brand_config()["panel_title"]
     results = notifications.dispatch_notification(
         event_type="test",
         severity="warning",
-        target="sos_cloud_panel",
-        title="Prueba de Alerta — SOS Cloud Panel",
+        target="cloud_panel",
+        title=f"Prueba de Alerta — {brand_title}",
         detail="Este es un mensaje de verificación enviado manualmente desde el panel de control.",
     )
     if not results:

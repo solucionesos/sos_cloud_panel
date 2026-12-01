@@ -423,7 +423,8 @@ def setup_2fa(request: Request):
     _require_auth(request)
     secret = pyotp.random_base32()
     storage.set_setting("totp_pending_secret", secret)
-    issuer = "SOS Cloud Panel"
+    import branding as _branding
+    issuer = f"{_branding.get_brand_config()['short_name']} Cloud Panel"
     uri = pyotp.totp.TOTP(secret).provisioning_uri(name=PANEL_ADMIN_USER, issuer_name=issuer)
     qr_svg = _generate_qr_svg(uri)
     return JSONResponse({

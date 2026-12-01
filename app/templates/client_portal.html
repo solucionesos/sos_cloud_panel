@@ -3,24 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Portal de Cliente | Soluciones Open Source</title>
-    <link rel="icon" type="image/png" href="/static/isotipo.png">
+    <title>Portal de Cliente | {{ brand.name }}</title>
+    <link rel="icon" type="image/png" href="{{ brand.icon_url }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="{{ brand.font_google_url }}" rel="stylesheet">
     <style>
         :root {
-            --sos-primary: #E17726;
-            --sos-primary-hover: #c96519;
-            --sos-secondary: #51344D;
-            --sos-secondary-dark: #3b2438;
-            --sos-bg: #f5f2f0;
-            --sos-dark: #2e1f14;
-            --sos-muted: #6f665f;
+            --sos-primary: {{ brand.primary }};
+            --sos-primary-hover: {{ brand.primary_hover }};
+            --sos-secondary: {{ brand.secondary }};
+            --sos-secondary-dark: {{ brand.secondary_dark }};
+            --sos-bg: {{ brand.bg }};
+            --sos-dark: {{ brand.dark }};
+            --sos-muted: {{ brand.muted }};
             --card-bg: #ffffff;
-            --border-color: #e4ded9;
+            --border-color: {{ brand.border }};
         }
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Poppins', 'Roboto', sans-serif; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: {{ brand.font_family }}; }
         body { background-color: var(--sos-bg); color: var(--sos-dark); min-height: 100vh; }
         header.topbar { background: linear-gradient(90deg, var(--sos-secondary-dark) 0%, var(--sos-secondary) 100%); color: #fff; padding: 0.85rem 2rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; box-shadow: 0 4px 16px rgba(46,31,20,0.18); position: sticky; top: 0; z-index: 50; border-bottom: 3px solid var(--sos-primary); }
         .brand { display: flex; align-items: center; gap: 0.9rem; }
@@ -82,10 +82,10 @@
     <header class="topbar">
         <div class="brand">
             <div class="brand-logo-box">
-                <img src="/static/isotipo.png" alt="SOS" onerror="this.parentElement.innerHTML='<strong style=&quot;color:#E17726&quot;>SOS</strong>'">
+                <img src="{{ brand.icon_url }}" alt="{{ brand.short_name }}" onerror="this.parentElement.innerHTML='<strong style=&quot;color:{{ brand.primary }}&quot;>{{ brand.short_name }}</strong>'">
             </div>
             <div>
-                <div class="brand-title" id="portalClientTitle">{{ user.client_name or 'Portal de Cliente' }} • SOS Cloud</div>
+                <div class="brand-title" id="portalClientTitle">{{ user.client_name or 'Portal de Cliente' }} • {{ brand.portal_suffix }}</div>
                 <div class="brand-sub">Consulta de Servicio, Respaldos, Notificaciones y Certificado de Seguridad</div>
             </div>
         </div>
@@ -116,7 +116,7 @@
                 <button type="button" class="btn-secondary" onclick="loadClientOverview()">🔄 Actualizar</button>
             </div>
             <div class="notice-bar">
-                Los botones de <strong>Backup Inmediato</strong> generan un respaldo al vuelo para descarga directa y lo eliminan automáticamente del servidor temporal al finalizar tu descarga. Las acciones de reinicio, parada o eliminación de servicios están protegidas por el equipo de Soluciones Open Source.
+                Los botones de <strong>Backup Inmediato</strong> generan un respaldo al vuelo para descarga directa y lo eliminan automáticamente del servidor temporal al finalizar tu descarga. Las acciones de reinicio, parada o eliminación de servicios están protegidas por el equipo de {{ brand.name }}.
             </div>
             <div id="clientDbList">
                 <div style="text-align:center;padding:2rem;color:var(--sos-muted);background:#fff;border-radius:12px;">Cargando tus bases de datos...</div>
@@ -137,7 +137,7 @@
                 <div class="kpi-card">
                     <div class="kpi-head"><span class="kpi-label">☁️ Destinos Activos</span></div>
                     <div id="clPolDests" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.2rem;">--</div>
-                    <div class="kpi-sub">Configurados por Soluciones Open Source para tu servicio.</div>
+                    <div class="kpi-sub">Configurados por {{ brand.name }} para tu servicio.</div>
                 </div>
                 <div class="kpi-card">
                     <div class="kpi-head"><span class="kpi-label">📂 Copias Descargables</span></div>

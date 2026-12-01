@@ -3,24 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SOS Cloud Control Panel | Soluciones Open Source</title>
-    <link rel="icon" type="image/png" href="/static/isotipo.png">
+    <title>{{ brand.panel_title }}</title>
+    <link rel="icon" type="image/png" href="{{ brand.icon_url }}">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="{{ brand.font_google_url }}" rel="stylesheet">
     <style>
         :root {
-            --sos-primary: #E17726;
-            --sos-primary-hover: #c96519;
-            --sos-secondary: #51344D;
-            --sos-secondary-dark: #3b2438;
-            --sos-bg: #f5f2f0;
-            --sos-dark: #2e1f14;
-            --sos-muted: #6f665f;
+            --sos-primary: {{ brand.primary }};
+            --sos-primary-hover: {{ brand.primary_hover }};
+            --sos-secondary: {{ brand.secondary }};
+            --sos-secondary-dark: {{ brand.secondary_dark }};
+            --sos-bg: {{ brand.bg }};
+            --sos-dark: {{ brand.dark }};
+            --sos-muted: {{ brand.muted }};
             --card-bg: #ffffff;
-            --border-color: #e4ded9;
+            --border-color: {{ brand.border }};
         }
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Poppins', 'Roboto', sans-serif; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: {{ brand.font_family }}; }
         body { background-color: var(--sos-bg); color: var(--sos-dark); min-height: 100vh; }
         header.topbar { background: linear-gradient(90deg, var(--sos-secondary-dark) 0%, var(--sos-secondary) 100%); color: #ffffff; padding: 0.85rem 2rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; box-shadow: 0 4px 16px rgba(46, 31, 20, 0.18); position: sticky; top: 0; z-index: 50; border-bottom: 3px solid var(--sos-primary); }
         .brand { display: flex; align-items: center; gap: 0.9rem; }
@@ -36,9 +36,9 @@
         .tabs-nav { max-width: 1460px; margin: 0 auto; padding: 0.3rem 1.2rem 0; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.12rem; }
         .tab-btn { flex: 1 1 auto; justify-content: center; background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; padding: 0.65rem 0.55rem; font-size: 0.81rem; font-weight: 600; color: var(--sos-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 0.34rem; white-space: nowrap; transition: background 0.15s, color 0.15s; }
         .tab-btn:hover { color: var(--sos-secondary); background: rgba(81, 52, 77, 0.05); }
-        .tab-btn.active { color: var(--sos-primary); border-bottom-color: var(--sos-primary); background: rgba(225, 119, 38, 0.07); }
-        .tab-count { background: rgba(81, 52, 77, 0.12); color: var(--sos-secondary); font-size: 0.69rem; padding: 0.12rem 0.46rem; border-radius: 99px; font-weight: 700; line-height: 1.2; }
-        .tab-btn.active .tab-count { background: rgba(225, 119, 38, 0.18); color: var(--sos-primary); }
+        .tab-btn.active { color: var(--sos-primary); border-bottom-color: var(--sos-primary); background: {{ brand.primary_tint }}; }
+        .tab-count { background: {{ brand.secondary_tint }}; color: var(--sos-secondary); font-size: 0.69rem; padding: 0.12rem 0.46rem; border-radius: 99px; font-weight: 700; line-height: 1.2; }
+        .tab-btn.active .tab-count { background: {{ brand.primary_ring }}; color: var(--sos-primary); }
         main.container { max-width: 1460px; margin: 0 auto; padding: 1.5rem 1.5rem 3rem; }
         .tab-panel { display: none; }
         .tab-panel.active { display: block; }
@@ -117,11 +117,11 @@
     <header class="topbar">
         <div class="brand">
             <div class="brand-logo-box">
-                <img src="/static/isotipo.png" alt="SOS" onerror="this.parentElement.innerHTML='<strong style=&quot;color:#E17726&quot;>SOS</strong>'">
+                <img src="{{ brand.icon_url }}" alt="{{ brand.short_name }}" onerror="this.parentElement.innerHTML='<strong style=&quot;color:{{ brand.primary }}&quot;>{{ brand.short_name }}</strong>'">
             </div>
             <div>
-                <div class="brand-title">Soluciones Open Source • Cloud Panel</div>
-                <div class="brand-sub">Monitoreo de Servidor, Bases de Datos Odoo & Contenedores Docker</div>
+                <div class="brand-title">{{ brand.panel_title }}</div>
+                <div class="brand-sub">{{ brand.tagline }}</div>
             </div>
         </div>
         <div class="top-actions">
@@ -1476,7 +1476,7 @@
 
         let procSort = 'cpu', procOrder = 'desc', lastMonData = null, autoRefreshOn = true, monInFlight = false;
         function escHtml(str) { return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
-        function barColor(pct) { return pct >= 90 ? '#dc2626' : (pct >= 75 ? '#d97706' : '#E17726'); }
+        function barColor(pct) { return pct >= 90 ? '#dc2626' : (pct >= 75 ? '#d97706' : '{{ brand.primary }}'); }
         function toggleAutoRefresh() {
             autoRefreshOn = !autoRefreshOn;
             const btn = document.getElementById('btnAutoRefresh');
