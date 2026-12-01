@@ -148,55 +148,72 @@ def pick_addons_dir(cname, conf_text, mounts):
 
 def upsert_sso_secret_in_conf(conf_text, secret):
     lines = conf_text.splitlines()
-    found = False
+    found_secret = False
+    found_swm = False
     changed = False
     new_lines = []
     for line in lines:
         if re.match(r"^\s*sos_sso_secret\s*=", line):
-            found = True
+            found_secret = True
             current = line.split("=", 1)[1].strip()
             if current != secret:
                 new_lines.append(f"sos_sso_secret = {secret}")
                 changed = True
             else:
                 new_lines.append(line)
+        elif re.match(r"^\s*server_wide_modules\s*=", line):
+            found_swm = True
+            mods = [m.strip() for m in line.split("=", 1)[1].split(",") if m.strip()]
+            if "sos_sso_bridge" not in mods:
+                mods.append("sos_sso_bridge")
+                new_lines.append(f"server_wide_modules = {','.join(mods)}")
+                changed = True
+            else:
+                new_lines.append(line)
         else:
             new_lines.append(line)
 
-    if not found:
+    to_insert = []
+    if not found_secret:
+        to_insert.append(f"sos_sso_secret = {secret}")
+    if not found_swm:
+        to_insert.append("server_wide_modules = base,web,sos_sso_bridge")
+
+    if to_insert:
         changed = True
-        # Insertar bajo [options] si existe, o al final
         inserted = False
         out_lines = []
         for line in new_lines:
             out_lines.append(line)
             if not inserted and line.strip().lower() == "[options]":
-                out_lines.append(f"sos_sso_secret = {secret}")
+                out_lines.extend(to_insert)
                 inserted = True
         if not inserted:
-            out_lines.append(f"sos_sso_secret = {secret}")
+            out_lines.extend(to_insert)
         new_lines = out_lines
 
     return "\n".join(new_lines) + "\n", changed
 
 
 def list_odoo_dbs_for_container(cname, odoo_bin, conf_path):
-    """Lista las BDs accesibles desde el contenedor Odoo usando su propia configuración."""
+    """Lista las BDs accesibles desde el contenedor Odoo usando su propia configuración o env vars."""
     py_code = (
-        "import odoo, sys; "
+        "import os, odoo, sys; "
         f"odoo.tools.config.parse_config(['-c', '{conf_path}']); "
         "import psycopg2; "
         "c = odoo.tools.config; "
-        "conn = psycopg2.connect(host=c['db_host'] or 'localhost', port=int(c['db_port'] or 5432), "
-        "user=c['db_user'] or 'odoo', password=c['db_password'] or '', dbname='postgres'); "
+        "h = c['db_host'] or os.environ.get('HOST') or os.environ.get('PGHOST') or 'localhost'; "
+        "p = int(c['db_port'] or os.environ.get('PORT') or os.environ.get('PGPORT') or 5432); "
+        "u = c['db_user'] or os.environ.get('USER') or os.environ.get('PGUSER') or 'odoo'; "
+        "pw = c['db_password'] or os.environ.get('PASSWORD') or os.environ.get('PGPASSWORD') or ''; "
+        "conn = psycopg2.connect(host=h, port=p, user=u, password=pw, dbname='postgres'); "
         "cur = conn.cursor(); "
         "cur.execute(\"SELECT datname FROM pg_database WHERE datistemplate=false AND datname!='postgres'\"); "
         "dbs = [r[0] for r in cur.fetchall()]; conn.close(); "
         "out = []; "
         "\nfor d in dbs:\n"
         "  try:\n"
-        "    cn = psycopg2.connect(host=c['db_host'] or 'localhost', port=int(c['db_port'] or 5432), "
-        "user=c['db_user'] or 'odoo', password=c['db_password'] or '', dbname=d)\n"
+        "    cn = psycopg2.connect(host=h, port=p, user=u, password=pw, dbname=d)\n"
         "    cr = cn.cursor()\n"
         "    cr.execute(\"SELECT state FROM ir_module_module WHERE name='sos_sso_bridge' LIMIT 1\")\n"
         "    row = cr.fetchone()\n"
