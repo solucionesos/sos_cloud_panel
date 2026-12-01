@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Acceso Administrativo | Soluciones Open Source Cloud</title>
+    <title>Acceso Administrativo | {{ brand_name }}</title>
     <link rel="icon" type="image/png" href="/static/isotipo.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,7 +34,7 @@
 <body>
     <div class="login-card">
         <div class="logo-wrap">
-            <img src="/static/logotipo.png" alt="Soluciones Open Source" onerror="this.style.display='none'">
+            <img src="/static/logotipo.png" alt="{{ brand_name }}" onerror="this.style.display='none'">
             <span class="brand-pill">Cloud Control Panel</span>
         </div>
 
@@ -68,7 +68,7 @@
         </form>
         {% endif %}
 
-        <div class="footer-note">cloud.solucionesos.com • Soluciones Open Source</div>
+        <div class="footer-note">{{ panel_domain or request.url.hostname or 'Cloud Panel' }} • {{ brand_name }}</div>
     </div>
 </body>
 </html>

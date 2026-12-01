@@ -108,7 +108,7 @@ def health_overview(request: Request):
 @router.post("/api/health/check-now")
 def trigger_health_check_now(request: Request):
     _require_auth(request)
-    up_res = health_monitor.run_uptime_checks()
+    up_res = health_monitor.run_uptime_checks(force_refresh=True)
     ssl_res = health_monitor.run_ssl_checks()
     health_monitor.run_host_threshold_checks()
     audit.log_event(request, "health.check_now", target="all_domains", status="ok", detail=f"{len(up_res)} dominios sondeados")

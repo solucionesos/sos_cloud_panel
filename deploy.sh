@@ -4,8 +4,13 @@ set -euo pipefail
 # ==============================================================================
 # SOS Cloud Control Panel - Script de Despliegue / Actualización
 # Uso:
-#   ./deploy.sh            # Modo interactivo (si no existe .env) o actualización
-#   ./deploy.sh --update   # Solo git pull + reconstrucción de contenedor
+#   ./deploy.sh                          # Modo interactivo (crea .env si no existe)
+#   ./deploy.sh --update                 # Solo git pull + reconstrucción de contenedor
+#   ./deploy.sh --non-interactive        # Despliegue desatendido con autodetección
+#   ./deploy.sh --non-interactive \
+#     --domain cloud2.tudominio.com \
+#     --nginx --ssl-email admin@tudominio.com
+#   ./deploy.sh --skip-sso               # Omite configuración automática de SSO
 # ==============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,6 +25,50 @@ NC='\033[0m'
 log()  { echo -e "${GREEN}[SOS-PANEL]${NC} $*"; }
 warn() { echo -e "${YELLOW}[AVISO]${NC} $*"; }
 err()  { echo -e "${RED}[ERROR]${NC} $*" >&2; }
+
+MODE_UPDATE=false
+NON_INTERACTIVE=false
+SKIP_SSO=false
+SETUP_NGINX=false
+CLI_DOMAIN=""
+CLI_SSL_EMAIL=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --update)
+      MODE_UPDATE=true
+      shift
+      ;;
+    --non-interactive|-y|--yes)
+      NON_INTERACTIVE=true
+      shift
+      ;;
+    --skip-sso)
+      SKIP_SSO=true
+      shift
+      ;;
+    --nginx)
+      SETUP_NGINX=true
+      shift
+      ;;
+    --domain)
+      CLI_DOMAIN="${2:-}"
+      shift 2
+      ;;
+    --ssl-email)
+      CLI_SSL_EMAIL="${2:-}"
+      shift 2
+      ;;
+    -h|--help)
+      sed -n '4,14p' "$0"
+      exit 0
+      ;;
+    *)
+      warn "Opción desconocida ignorada: $1"
+      shift
+      ;;
+  esac
+done
 
 # 1. Verificar dependencias
 for cmd in docker openssl; do
@@ -39,7 +88,7 @@ else
 fi
 
 # Modo actualización rápida
-if [[ "${1:-}" == "--update" ]]; then
+if [[ "$MODE_UPDATE" == "true" ]]; then
   if [[ -d .git ]]; then
     log "Actualizando código desde Git..."
     git pull --ff-only
@@ -73,43 +122,75 @@ fi
 if [[ -f .env ]]; then
   warn "Ya existe un archivo .env. Se conservarán sus valores actuales."
 else
-  log "Creando archivo .env a partir de .env.example..."
-
-  read -rp "Usuario administrador del panel [admin]: " IN_USER
-  IN_USER="${IN_USER:-admin}"
-
-  read -rsp "Clave maestra del panel [generar aleatoria]: " IN_PASS
-  echo ""
-  if [[ -z "$IN_PASS" ]]; then
-    IN_PASS="$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 16)"
-    warn "Clave maestra generada automáticamente: $IN_PASS"
-  fi
-
-  read -rp "Red Docker de Odoo/PostgreSQL [$DETECTED_NET]: " IN_NET
-  IN_NET="${IN_NET:-$DETECTED_NET}"
-
-  read -rp "Host o contenedor PostgreSQL [$DETECTED_PG]: " IN_PG_HOST
-  IN_PG_HOST="${IN_PG_HOST:-$DETECTED_PG}"
+  log "Generando archivo .env..."
 
   DEFAULT_PG_PORT="5432"
-  if [[ "$IN_PG_HOST" == "host.docker.internal" ]]; then
+  if [[ "$DETECTED_PG" == "host.docker.internal" ]]; then
     DEFAULT_PG_PORT="5433"
   fi
-  read -rp "Puerto PostgreSQL [$DEFAULT_PG_PORT]: " IN_PG_PORT
-  IN_PG_PORT="${IN_PG_PORT:-$DEFAULT_PG_PORT}"
 
-  read -rp "Usuario PostgreSQL [odoo]: " IN_PG_USER
-  IN_PG_USER="${IN_PG_USER:-odoo}"
+  if [[ "$NON_INTERACTIVE" == "true" ]]; then
+    IN_USER="${PANEL_ADMIN_USER:-admin}"
+    if [[ -n "${PANEL_ADMIN_PASSWORD:-}" ]]; then
+      IN_PASS="$PANEL_ADMIN_PASSWORD"
+    else
+      IN_PASS="$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 16)"
+      warn "Clave maestra generada automáticamente: $IN_PASS"
+    fi
+    IN_NET="${DOCKER_NETWORK:-$DETECTED_NET}"
+    IN_PG_HOST="${PG_HOST:-$DETECTED_PG}"
+    IN_PG_PORT="${PG_PORT:-$DEFAULT_PG_PORT}"
+    IN_PG_USER="${PG_USER:-odoo}"
+    IN_PG_PASS="${PG_PASSWORD:-odoo}"
+    IN_DOMAIN="${DEFAULT_BASE_DOMAIN:-solucionesos.com}"
+    IN_PANEL_DOMAIN="${CLI_DOMAIN:-${PANEL_DOMAIN:-cloud.${IN_DOMAIN}}}"
+    IN_BRAND="${BRAND_NAME:-Soluciones Open Source}"
+    IN_PORT="${PANEL_PORT:-8095}"
+  else
+    read -rp "Usuario administrador del panel [admin]: " IN_USER
+    IN_USER="${IN_USER:-admin}"
 
-  read -rsp "Contraseña PostgreSQL [odoo]: " IN_PG_PASS
-  echo ""
-  IN_PG_PASS="${IN_PG_PASS:-odoo}"
+    read -rsp "Clave maestra del panel [generar aleatoria]: " IN_PASS
+    echo ""
+    if [[ -z "$IN_PASS" ]]; then
+      IN_PASS="$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 16)"
+      warn "Clave maestra generada automáticamente: $IN_PASS"
+    fi
 
-  read -rp "Dominio base por defecto [solucionesos.com]: " IN_DOMAIN
-  IN_DOMAIN="${IN_DOMAIN:-solucionesos.com}"
+    read -rp "Red Docker de Odoo/PostgreSQL [$DETECTED_NET]: " IN_NET
+    IN_NET="${IN_NET:-$DETECTED_NET}"
 
-  read -rp "Puerto local del panel [8095]: " IN_PORT
-  IN_PORT="${IN_PORT:-8095}"
+    read -rp "Host o contenedor PostgreSQL [$DETECTED_PG]: " IN_PG_HOST
+    IN_PG_HOST="${IN_PG_HOST:-$DETECTED_PG}"
+
+    if [[ "$IN_PG_HOST" == "host.docker.internal" ]]; then
+      DEFAULT_PG_PORT="5433"
+    else
+      DEFAULT_PG_PORT="5432"
+    fi
+    read -rp "Puerto PostgreSQL [$DEFAULT_PG_PORT]: " IN_PG_PORT
+    IN_PG_PORT="${IN_PG_PORT:-$DEFAULT_PG_PORT}"
+
+    read -rp "Usuario PostgreSQL [odoo]: " IN_PG_USER
+    IN_PG_USER="${IN_PG_USER:-odoo}"
+
+    read -rsp "Contraseña PostgreSQL [odoo]: " IN_PG_PASS
+    echo ""
+    IN_PG_PASS="${IN_PG_PASS:-odoo}"
+
+    read -rp "Dominio base por defecto [solucionesos.com]: " IN_DOMAIN
+    IN_DOMAIN="${IN_DOMAIN:-solucionesos.com}"
+
+    DEFAULT_PANEL_DOM="${CLI_DOMAIN:-cloud.${IN_DOMAIN}}"
+    read -rp "Dominio público de este panel [$DEFAULT_PANEL_DOM]: " IN_PANEL_DOMAIN
+    IN_PANEL_DOMAIN="${IN_PANEL_DOMAIN:-$DEFAULT_PANEL_DOM}"
+
+    read -rp "Nombre de marca en la interfaz [Soluciones Open Source]: " IN_BRAND
+    IN_BRAND="${IN_BRAND:-Soluciones Open Source}"
+
+    read -rp "Puerto local del panel [8095]: " IN_PORT
+    IN_PORT="${IN_PORT:-8095}"
+  fi
 
   SESSION_SECRET="$(openssl rand -hex 32)"
   SSO_SECRET="$(openssl rand -hex 32)"
@@ -128,13 +209,16 @@ PANEL_ADMIN_PASSWORD=$IN_PASS
 PANEL_SESSION_SECRET=$SESSION_SECRET
 SOS_SSO_SECRET=$SSO_SECRET
 
+DEFAULT_BASE_DOMAIN=$IN_DOMAIN
+PANEL_DOMAIN=$IN_PANEL_DOMAIN
+BRAND_NAME=$IN_BRAND
+
 PG_DISCOVERY_MODE=auto
 PG_HOST=$IN_PG_HOST
 PG_PORT=$IN_PG_PORT
 PG_USER=$IN_PG_USER
 PG_PASSWORD=$IN_PG_PASS
 
-DEFAULT_BASE_DOMAIN=$IN_DOMAIN
 NGINX_SITES_PATH=/host_nginx/sites-enabled
 PROTECTED_CONTAINERS=$PROTECTED_LIST
 
@@ -157,14 +241,19 @@ set +a
 # 4. Verificar o crear red Docker externa
 DOCKER_NETWORK="${DOCKER_NETWORK:-odoo-net}"
 if ! docker network inspect "$DOCKER_NETWORK" >/dev/null 2>&1; then
-  warn "La red Docker '$DOCKER_NETWORK' no existe."
-  read -rp "¿Desea crear la red '$DOCKER_NETWORK' ahora? [s/N]: " CREATE_NET
-  if [[ "${CREATE_NET,,}" == "s" || "${CREATE_NET,,}" == "y" ]]; then
+  if [[ "$NON_INTERACTIVE" == "true" ]]; then
+    log "Creando red Docker '$DOCKER_NETWORK' automáticamente..."
     docker network create "$DOCKER_NETWORK"
-    log "Red '$DOCKER_NETWORK' creada."
   else
-    err "Cree la red o ajuste DOCKER_NETWORK en .env antes de levantar el servicio."
-    exit 1
+    warn "La red Docker '$DOCKER_NETWORK' no existe."
+    read -rp "¿Desea crear la red '$DOCKER_NETWORK' ahora? [S/n]: " CREATE_NET
+    if [[ -z "${CREATE_NET:-}" || "${CREATE_NET,,}" == "s" || "${CREATE_NET,,}" == "y" ]]; then
+      docker network create "$DOCKER_NETWORK"
+      log "Red '$DOCKER_NETWORK' creada."
+    else
+      err "Cree la red o ajuste DOCKER_NETWORK en .env antes de levantar el servicio."
+      exit 1
+    fi
   fi
 fi
 
@@ -172,8 +261,67 @@ fi
 log "Construyendo e iniciando sos_cloud_panel..."
 $COMPOSE_CMD up -d --build
 
-# 6. Configurar SSO automáticamente en todos los contenedores Odoo activos
-if [[ "${1:-}" != "--skip-sso" && -x "${SCRIPT_DIR}/setup_sso.sh" ]]; then
+# 6. Configurar Nginx + SSL opcionalmente
+TARGET_PANEL_DOMAIN="${CLI_DOMAIN:-${PANEL_DOMAIN:-}}"
+if [[ -n "$TARGET_PANEL_DOMAIN" ]] && command -v nginx >/dev/null 2>&1; then
+  DO_NGINX="$SETUP_NGINX"
+  NGINX_AVAIL="/etc/nginx/sites-available/${TARGET_PANEL_DOMAIN}"
+  NGINX_ENAB="/etc/nginx/sites-enabled/${TARGET_PANEL_DOMAIN}"
+
+  if [[ "$DO_NGINX" != "true" && "$NON_INTERACTIVE" != "true" && ! -f "$NGINX_AVAIL" ]]; then
+    echo ""
+    read -rp "¿Desea configurar Nginx Reverse Proxy para '${TARGET_PANEL_DOMAIN}' ahora? [s/N]: " ANS_NGINX
+    if [[ "${ANS_NGINX,,}" == "s" || "${ANS_NGINX,,}" == "y" ]]; then
+      DO_NGINX=true
+    fi
+  fi
+
+  if [[ "$DO_NGINX" == "true" ]]; then
+    log "Generando configuración Nginx en $NGINX_AVAIL..."
+    cat > "$NGINX_AVAIL" <<EOF
+server {
+    listen 80;
+    server_name ${TARGET_PANEL_DOMAIN};
+
+    client_max_body_size 0;
+    proxy_read_timeout 600s;
+    proxy_connect_timeout 60s;
+    proxy_send_timeout 600s;
+    proxy_buffering off;
+
+    location / {
+        proxy_pass http://${PANEL_BIND_IP:-127.0.0.1}:${PANEL_PORT:-8095};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+}
+EOF
+    ln -sf "$NGINX_AVAIL" "$NGINX_ENAB"
+    if nginx -t; then
+      systemctl reload nginx || service nginx reload || true
+      log "Nginx configurado y recargado para ${TARGET_PANEL_DOMAIN}."
+      if command -v certbot >/dev/null 2>&1; then
+        if [[ -n "$CLI_SSL_EMAIL" ]]; then
+          log "Solicitando certificado SSL con Certbot..."
+          certbot --nginx --non-interactive --agree-tos -m "$CLI_SSL_EMAIL" -d "$TARGET_PANEL_DOMAIN" || warn "Certbot falló; verifique que el DNS apunte a este servidor."
+        elif [[ "$NON_INTERACTIVE" != "true" ]]; then
+          read -rp "¿Desea emitir certificado SSL (Certbot) para '${TARGET_PANEL_DOMAIN}' ahora? [s/N]: " ANS_SSL
+          if [[ "${ANS_SSL,,}" == "s" || "${ANS_SSL,,}" == "y" ]]; then
+            certbot --nginx -d "$TARGET_PANEL_DOMAIN" || warn "Certbot falló; verifique el registro DNS."
+          fi
+        fi
+      fi
+    else
+      err "nginx -t falló. Revise $NGINX_AVAIL."
+    fi
+  fi
+fi
+
+# 7. Configurar SSO automáticamente en todos los contenedores Odoo activos
+if [[ "$SKIP_SSO" != "true" && -x "${SCRIPT_DIR}/setup_sso.sh" ]]; then
   echo ""
   log "Configurando SSO automáticamente en los contenedores Odoo detectados..."
   "${SCRIPT_DIR}/setup_sso.sh" || warn "Algunos contenedores Odoo no pudieron configurarse automáticamente."
@@ -182,6 +330,9 @@ fi
 echo ""
 log "Despliegue finalizado correctamente."
 echo -e "  • Panel escuchando en: ${CYAN}http://${PANEL_BIND_IP:-127.0.0.1}:${PANEL_PORT:-8095}${NC}"
+if [[ -n "${TARGET_PANEL_DOMAIN:-}" ]]; then
+  echo -e "  • Dominio público:     ${CYAN}https://${TARGET_PANEL_DOMAIN}${NC}"
+fi
 echo -e "  • Red Docker:          ${CYAN}${DOCKER_NETWORK}${NC}"
 echo -e "  • Nginx de ejemplo:    ${CYAN}${SCRIPT_DIR}/nginx.example.conf${NC}"
 echo ""

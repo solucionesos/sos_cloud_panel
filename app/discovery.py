@@ -72,13 +72,13 @@ def discover_postgres_instances() -> List[Dict[str, Any]]:
         return [default_instance]
 
     instances: List[Dict[str, Any]] = []
+    client = None
     try:
         client = docker.from_env()
         self_nets = _get_self_networks(client)
 
         for c in client.containers.list(filters={"status": "running"}):
-            image_tags = c.image.tags if c.image.tags else [c.attrs.get("Config", {}).get("Image", "")]
-            image_str = (image_tags[0] if image_tags else "").lower()
+            image_str = str((c.attrs.get("Config") or {}).get("Image") or c.attrs.get("Image") or "").lower()
             name_lower = c.name.lower()
 
             if ("postgres" not in image_str and "postgres" not in name_lower) or "pgadmin" in image_str or "pgadmin" in name_lower:
@@ -127,6 +127,12 @@ def discover_postgres_instances() -> List[Dict[str, Any]]:
             })
     except Exception:
         return [default_instance]
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
 
     if not instances:
         return [default_instance]
@@ -341,11 +347,11 @@ def parse_nginx_domain_mapping() -> Dict[str, Any]:
 
 def discover_odoo_containers(port_to_domains: Dict[int, List[str]]) -> List[Dict[str, Any]]:
     containers_info = []
+    client = None
     try:
         client = docker.from_env()
         for c in client.containers.list(all=True):
-            image_tags = c.image.tags if c.image.tags else [c.attrs.get("Config", {}).get("Image", "")]
-            image_name = image_tags[0] if image_tags else ""
+            image_name = str((c.attrs.get("Config") or {}).get("Image") or c.attrs.get("Image") or "")
             name_lower = c.name.lower()
             ports_map = c.attrs.get("NetworkSettings", {}).get("Ports") or {}
             host_ports = []
@@ -381,6 +387,12 @@ def discover_odoo_containers(port_to_domains: Dict[int, List[str]]) -> List[Dict
             "host_ports": [],
             "domains": [],
         })
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
     return sorted(containers_info, key=lambda x: (not x["is_odoo"], x["name"]))
 
 
@@ -428,6 +440,7 @@ def _read_single_container_stats(container) -> Dict[str, Any]:
 
 def get_containers_stats() -> Dict[str, Dict[str, Any]]:
     result: Dict[str, Dict[str, Any]] = {}
+    client = None
     try:
         client = docker.from_env()
         running = client.containers.list(filters={"status": "running"})
@@ -439,6 +452,12 @@ def get_containers_stats() -> Dict[str, Dict[str, Any]]:
                 result[cname] = fut.result()
     except Exception:
         pass
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
     return result
 
 

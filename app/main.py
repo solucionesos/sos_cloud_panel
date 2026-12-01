@@ -64,6 +64,11 @@ PANEL_ADMIN_USER = os.environ.get("PANEL_ADMIN_USER", "admin")
 PANEL_ADMIN_PASSWORD = os.environ.get("PANEL_ADMIN_PASSWORD", "admin")
 PANEL_SESSION_SECRET = os.environ.get("PANEL_SESSION_SECRET", secrets.token_hex(32))
 SOS_SSO_SECRET = os.environ.get("SOS_SSO_SECRET", "")
+PANEL_DOMAIN = os.environ.get("PANEL_DOMAIN", "").strip()
+BRAND_NAME = os.environ.get("BRAND_NAME", "Soluciones Open Source").strip() or "Soluciones Open Source"
+
+templates.env.globals["panel_domain"] = PANEL_DOMAIN
+templates.env.globals["brand_name"] = BRAND_NAME
 
 serializer = URLSafeTimedSerializer(PANEL_SESSION_SECRET)
 SESSION_COOKIE_NAME = "sos_cloud_session"

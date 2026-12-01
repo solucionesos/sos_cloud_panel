@@ -5,6 +5,7 @@ import json
 import logging
 import socket
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -17,6 +18,10 @@ import notifications
 import storage
 
 _logger = logging.getLogger("sos_health")
+
+TARGETS_CACHE_TTL_SECONDS = 300
+_targets_cache_lock = threading.Lock()
+_targets_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
 
 
 def _clean_domain(raw: str) -> str:
@@ -70,9 +75,8 @@ def remove_ignored_domain(domain: str) -> List[str]:
     return out
 
 
-def discover_monitored_targets(include_ignored: bool = False) -> List[Dict[str, Any]]:
-    """Retorna la lista desduplicada de dominios reales activos en el servidor (Nginx + BDs Odoo)."""
-    ignored_set = set() if include_ignored else set(get_ignored_domains())
+def _discover_all_targets_uncached() -> List[Dict[str, Any]]:
+    """Descubre todos los dominios activos en el servidor (Nginx + BDs Odoo) sin filtrar excluidos."""
     nginx_map = discovery.parse_nginx_domain_mapping()
     containers = discovery.discover_odoo_containers(nginx_map["port_to_domains"])
     databases = discovery.discover_odoo_databases(nginx_map["db_to_domain"])
@@ -142,8 +146,24 @@ def discover_monitored_targets(include_ignored: bool = False) -> List[Dict[str, 
                 "is_odoo": True,
             }
 
-    filtered = [t for t in targets.values() if t["domain"] not in ignored_set]
-    return sorted(filtered, key=lambda x: (not x["is_odoo"], x["domain"]))
+    return sorted(targets.values(), key=lambda x: (not x["is_odoo"], x["domain"]))
+
+
+def discover_monitored_targets(include_ignored: bool = False, force_refresh: bool = False) -> List[Dict[str, Any]]:
+    """Retorna la lista desduplicada de dominios reales activos (cacheada 5 min para evitar sondeos redundantes a Docker/PG)."""
+    global _targets_cache
+    now = time.monotonic()
+    with _targets_cache_lock:
+        cached_ts, cached_list = _targets_cache
+        if force_refresh or not cached_list or (now - cached_ts) >= TARGETS_CACHE_TTL_SECONDS:
+            cached_list = _discover_all_targets_uncached()
+            _targets_cache = (now, cached_list)
+        all_targets = [dict(t) for t in cached_list]
+
+    if include_ignored:
+        return all_targets
+    ignored_set = set(get_ignored_domains())
+    return [t for t in all_targets if t["domain"] not in ignored_set]
 
 
 def _probe_single_target(target: Dict[str, Any]) -> Dict[str, Any]:
@@ -205,8 +225,8 @@ def _probe_single_target(target: Dict[str, Any]) -> Dict[str, Any]:
         }
 
 
-def run_uptime_checks() -> List[Dict[str, Any]]:
-    targets = discover_monitored_targets()
+def run_uptime_checks(force_refresh: bool = False) -> List[Dict[str, Any]]:
+    targets = discover_monitored_targets(force_refresh=force_refresh)
     if not targets:
         return []
 

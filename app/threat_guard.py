@@ -379,29 +379,56 @@ def _scan_ssh_logs(policy: Dict[str, Any]) -> int:
     return triggered
 
 
+def _extract_docker_log_text(raw_line: str) -> str:
+    """Extrae el texto real de una línea de json-file de Docker (o retorna la línea tal cual)."""
+    if raw_line.startswith("{"):
+        try:
+            obj = json.loads(raw_line)
+            if isinstance(obj, dict) and "log" in obj:
+                return str(obj["log"])
+        except Exception:
+            pass
+    return raw_line
+
+
 def _scan_odoo_login_logs(policy: Dict[str, Any]) -> int:
     triggered = 0
     now_ts = int(time.time())
     win_sec = int(policy["window_minutes"]) * 60
+    client = None
     try:
         client = docker.from_env()
+        panel_name = os.environ.get("PANEL_CONTAINER_NAME", "sos_cloud_panel")
         for c in client.containers.list(filters={"status": "running"}):
-            img = (c.image.tags[0] if c.image.tags else str(c.attrs.get("Config", {}).get("Image", ""))).lower()
+            img = str((c.attrs.get("Config") or {}).get("Image") or "").lower()
             if "odoo" not in img and "odoo" not in c.name.lower():
                 continue
-            if c.name == os.environ.get("PANEL_CONTAINER_NAME", "sos_cloud_panel"):
+            if c.name == panel_name:
                 continue
 
-            if c.name not in _odoo_log_cursors:
-                _odoo_log_cursors[c.name] = now_ts
-                continue
-
-            since_ts = _odoo_log_cursors[c.name]
-            _odoo_log_cursors[c.name] = now_ts
-            raw = c.logs(since=since_ts, stdout=True, stderr=True).decode("utf-8", errors="replace")
-            for ln in raw.splitlines():
-                if "Login failed for db:" not in ln:
+            # Priorizar lectura incremental directa del archivo json-file vía /hostfs (O(nuevos bytes), 0% CPU en dockerd)
+            log_path = str(c.attrs.get("LogPath") or "")
+            host_log_path = (
+                ("/hostfs" + log_path)
+                if log_path.startswith("/")
+                else f"/hostfs/var/lib/docker/containers/{c.id}/{c.id}-json.log"
+            )
+            if host_log_path and os.path.isfile(host_log_path):
+                lines = _read_new_lines(host_log_path, initial_tail_bytes=0)
+            else:
+                if c.name not in _odoo_log_cursors:
+                    _odoo_log_cursors[c.name] = now_ts
                     continue
+                since_ts = _odoo_log_cursors[c.name]
+                _odoo_log_cursors[c.name] = now_ts
+                # tail=300 obliga a dockerd a leer desde el final del archivo en lugar de escanearlo desde el byte 0
+                raw = c.logs(since=since_ts, tail=300, stdout=True, stderr=True).decode("utf-8", errors="replace")
+                lines = raw.splitlines()
+
+            for raw_ln in lines:
+                if "Login failed for db:" not in raw_ln:
+                    continue
+                ln = _extract_docker_log_text(raw_ln)
                 m = ODOO_FAIL_RE.search(ln)
                 if m:
                     db_tried, login_tried, ip = m.group(1), m.group(2), m.group(3)
@@ -419,6 +446,12 @@ def _scan_odoo_login_logs(policy: Dict[str, Any]) -> int:
                         triggered += 1
     except Exception as exc:
         _logger.debug("Aviso leyendo logs Odoo: %s", exc)
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
     return triggered
 
 

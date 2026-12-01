@@ -67,8 +67,7 @@ def _find_postgres_container(client: docker.DockerClient, preferred_name: str = 
         pass
     candidates = []
     for c in client.containers.list(filters={"status": "running"}):
-        image_tags = c.image.tags if c.image.tags else [c.attrs.get("Config", {}).get("Image", "")]
-        image_str = (image_tags[0] if image_tags else "").lower()
+        image_str = str((c.attrs.get("Config") or {}).get("Image") or c.attrs.get("Image") or "").lower()
         if ("postgres" in image_str or "postgres" in c.name.lower()) and "pgadmin" not in image_str:
             candidates.append(c)
     for c in candidates:

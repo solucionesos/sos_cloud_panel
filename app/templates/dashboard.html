@@ -1474,7 +1474,7 @@
             } finally { btn.disabled = false; }
         }
 
-        let procSort = 'cpu', procOrder = 'desc', lastMonData = null, autoRefreshOn = true;
+        let procSort = 'cpu', procOrder = 'desc', lastMonData = null, autoRefreshOn = true, monInFlight = false;
         function escHtml(str) { return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
         function barColor(pct) { return pct >= 90 ? '#dc2626' : (pct >= 75 ? '#d97706' : '#E17726'); }
         function toggleAutoRefresh() {
@@ -1496,12 +1496,15 @@
             fetchMonitoring();
         }
         async function fetchMonitoring() {
+            if (monInFlight) return;
+            monInFlight = true;
             try {
                 const res = await fetch(`/api/monitoring?sort=${procSort}&order=${procOrder}&limit=80`);
                 if (!res.ok) return;
                 lastMonData = await res.json();
                 renderMonitoring(lastMonData);
             } catch (e) { document.getElementById('monUpdatedAt').innerText = 'Error consultando métricas'; }
+            finally { monInFlight = false; }
         }
         function renderMonitoring(d) {
             document.getElementById('monUpdatedAt').innerText = `Actualizado: ${new Date().toLocaleTimeString()}`;
@@ -3386,7 +3389,7 @@
         document.addEventListener('DOMContentLoaded', () => {
             filterContainers();
             switchTab(currentTab);
-            setInterval(() => { if (autoRefreshOn && currentTab === 'monitoreo') fetchMonitoring(); }, 3000);
+            setInterval(() => { if (autoRefreshOn && currentTab === 'monitoreo' && !document.hidden) fetchMonitoring(); }, 3000);
         });
     </script>
     {% include "_admin_actions.html" %}
