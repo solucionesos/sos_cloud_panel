@@ -461,10 +461,92 @@ def get_containers_stats() -> Dict[str, Dict[str, Any]]:
     return result
 
 
-def _discover_instance_databases(inst: Dict[str, Any], db_to_domain: Dict[str, str]) -> List[Dict[str, Any]]:
+def _extract_host_from_url(url: str) -> str:
+    raw = str(url or "").strip().lower()
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/", 1)[0].split(":", 1)[0].strip(".")
+    return raw
+
+
+def _pick_primary_domain(domains: List[str]) -> str:
+    clean = [d.strip() for d in domains if d and not d.strip().startswith("*.")]
+    if not clean:
+        return ""
+    non_www = [d for d in clean if not d.lower().startswith("www.")]
+    return non_www[0] if non_www else clean[0]
+
+
+def _attach_nginx_domains_to_pg_instances(
+    instances: List[Dict[str, Any]],
+    port_to_domains: Dict[int, List[str]],
+) -> None:
+    """Asocia cada instancia PostgreSQL con el dominio Nginx de su contenedor Odoo (mismo Compose/red)."""
+    if not instances or not port_to_domains:
+        return
+    client = None
+    try:
+        client = docker.from_env()
+        odoo_infos = []
+        for c in client.containers.list(all=True):
+            image_name = str((c.attrs.get("Config") or {}).get("Image") or c.attrs.get("Image") or "").lower()
+            name_lower = c.name.lower()
+            if "odoo" not in image_name and "odoo" not in name_lower:
+                continue
+            labels = (c.attrs.get("Config") or {}).get("Labels") or {}
+            compose_project = (labels.get("com.docker.compose.project") or "").strip()
+            nets_dict = (c.attrs.get("NetworkSettings") or {}).get("Networks") or {}
+            nets = {n for n in nets_dict.keys() if n not in ("bridge", "host", "none")}
+            ports_map = (c.attrs.get("NetworkSettings") or {}).get("Ports") or {}
+            matched_domains: List[str] = []
+            for _, bindings in ports_map.items():
+                if not bindings:
+                    continue
+                for b in bindings:
+                    hp = b.get("HostPort")
+                    if hp and hp.isdigit():
+                        for dom in port_to_domains.get(int(hp), []):
+                            if dom not in matched_domains:
+                                matched_domains.append(dom)
+            primary = _pick_primary_domain(matched_domains)
+            if primary:
+                odoo_infos.append({
+                    "compose_project": compose_project,
+                    "networks": nets,
+                    "primary_domain": primary,
+                })
+
+        for inst in instances:
+            pg_proj = (inst.get("compose_project") or "").strip()
+            pg_nets = {n for n in (inst.get("networks") or set()) if n not in ("bridge", "host", "none")}
+            candidates = []
+            if pg_proj:
+                candidates = [o["primary_domain"] for o in odoo_infos if o["compose_project"] == pg_proj]
+            if not candidates and pg_nets:
+                candidates = [o["primary_domain"] for o in odoo_infos if (o["networks"] & pg_nets)]
+            unique_doms = list(dict.fromkeys(candidates))
+            if len(unique_doms) == 1:
+                inst["nginx_domain"] = f"https://{unique_doms[0]}"
+    except Exception:
+        pass
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+
+def _discover_instance_databases(
+    inst: Dict[str, Any],
+    db_to_domain: Dict[str, str],
+    all_domains_set: Optional[set] = None,
+) -> List[Dict[str, Any]]:
     databases: List[Dict[str, Any]] = []
     client = docker.from_env() if inst.get("container_name") else None
     pg_container = inst.get("container_name") or ""
+    inst_nginx_domain = inst.get("nginx_domain") or ""
+    known_nginx_domains = all_domains_set or set()
 
     try:
         rows = _query_pg(
@@ -495,12 +577,13 @@ def _discover_instance_databases(inst: Dict[str, Any], db_to_domain: Dict[str, s
 
     for row in rows:
         dbname = row["name"]
+        default_url = db_to_domain.get(dbname.lower()) or inst_nginx_domain or f"https://{dbname}.{DEFAULT_BASE_DOMAIN}"
         db_info = {
             "name": dbname,
             "size_pretty": row["size_pretty"],
             "size_bytes": row["size_bytes"],
             "version": "Odoo",
-            "base_url": db_to_domain.get(dbname.lower(), f"https://{dbname}.{DEFAULT_BASE_DOMAIN}"),
+            "base_url": default_url,
             "active_users_count": 0,
             "users": [],
             "admin_uid": 2,
@@ -522,6 +605,7 @@ def _discover_instance_databases(inst: Dict[str, Any], db_to_domain: Dict[str, s
             if not check or not check[0].get("is_odoo"):
                 continue
 
+            web_base_url = ""
             url_rows = _query_pg(
                 inst,
                 dbname,
@@ -531,12 +615,21 @@ def _discover_instance_databases(inst: Dict[str, Any], db_to_domain: Dict[str, s
             if url_rows and url_rows[0].get("value"):
                 val = str(url_rows[0]["value"]).strip().rstrip("/")
                 if "localhost" not in val and "127.0.0.1" not in val and ":8069" not in val:
-                    if val.startswith("http://") and DEFAULT_BASE_DOMAIN in val:
+                    val_host = _extract_host_from_url(val)
+                    if val.startswith("http://") and (DEFAULT_BASE_DOMAIN in val or val_host in known_nginx_domains):
                         val = "https://" + val[len("http://"):]
-                    db_info["base_url"] = val
+                    web_base_url = val
 
+            # Prioridad: 1) match exacto BD->subdominio Nginx, 2) web.base.url si existe en Nginx,
+            # 3) dominio Nginx del contenedor Odoo asociado al mismo Compose/red, 4) web.base.url, 5) fallback.
             if dbname.lower() in db_to_domain:
                 db_info["base_url"] = db_to_domain[dbname.lower()]
+            elif web_base_url and _extract_host_from_url(web_base_url) in known_nginx_domains:
+                db_info["base_url"] = web_base_url
+            elif inst_nginx_domain:
+                db_info["base_url"] = inst_nginx_domain
+            elif web_base_url:
+                db_info["base_url"] = web_base_url
 
             ver_rows = _query_pg(
                 inst,
@@ -580,14 +673,40 @@ def _discover_instance_databases(inst: Dict[str, Any], db_to_domain: Dict[str, s
     return databases
 
 
-def discover_odoo_databases(db_to_domain: Dict[str, str]) -> List[Dict[str, Any]]:
+def discover_odoo_databases(
+    db_to_domain: Dict[str, str],
+    port_to_domains: Optional[Dict[int, List[str]]] = None,
+    all_domains: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    # Compatibilidad si algún caller pasa el dict completo de parse_nginx_domain_mapping()
+    if isinstance(db_to_domain, dict) and "db_to_domain" in db_to_domain and "port_to_domains" in db_to_domain:
+        nginx_full = db_to_domain
+        db_to_domain = nginx_full.get("db_to_domain") or {}
+        if port_to_domains is None:
+            port_to_domains = nginx_full.get("port_to_domains") or {}
+        if all_domains is None:
+            all_domains = nginx_full.get("all_domains") or []
+
+    if port_to_domains is None or all_domains is None:
+        nginx_map = parse_nginx_domain_mapping()
+        if port_to_domains is None:
+            port_to_domains = nginx_map.get("port_to_domains") or {}
+        if all_domains is None:
+            all_domains = nginx_map.get("all_domains") or []
+
+    all_domains_set = {str(d).strip().lower() for d in (all_domains or []) if d}
     instances = discover_postgres_instances()
+    _attach_nginx_domains_to_pg_instances(instances, port_to_domains or {})
+
     if len(instances) == 1:
-        return _discover_instance_databases(instances[0], db_to_domain)
+        return _discover_instance_databases(instances[0], db_to_domain, all_domains_set)
 
     all_dbs: List[Dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=min(8, len(instances))) as pool:
-        futures = [pool.submit(_discover_instance_databases, inst, db_to_domain) for inst in instances]
+        futures = [
+            pool.submit(_discover_instance_databases, inst, db_to_domain, all_domains_set)
+            for inst in instances
+        ]
         for fut in futures:
             all_dbs.extend(fut.result())
 
