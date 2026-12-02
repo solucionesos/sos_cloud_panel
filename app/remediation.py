@@ -116,6 +116,19 @@ def _find_related_containers_for_domain(domain: str) -> List[Dict[str, Any]]:
     return out
 
 
+def _get_nginx_sibling_domains(domain: str, nginx_map: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Devuelve todos los dominios que comparten bloque/sitio Nginx con 'domain' (ordenados: raíz primero)."""
+    dom = (domain or "").strip().lower()
+    if not dom:
+        return []
+    nmap = nginx_map if nginx_map is not None else discovery.parse_nginx_domain_mapping()
+    groups = nmap.get("domain_groups") or {}
+    siblings = list(groups.get(dom) or [])
+    if dom not in siblings:
+        siblings.insert(0, dom)
+    return sorted(list(dict.fromkeys(siblings)), key=lambda x: (x.startswith("www."), len(x), x))
+
+
 def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str, Any]:
     """Devuelve las acciones 'Fix' ejecutables disponibles para un incidente o control específico."""
     actions: List[Dict[str, Any]] = []
@@ -137,11 +150,31 @@ def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str,
                 "params": {"domain": domain},
             })
         else:
+            siblings = _get_nginx_sibling_domains(domain, nginx_map)
+            resolvable_siblings = [d for d in siblings if health_monitor._resolves_in_dns(d)]
+            has_multi_domain_group = len(resolvable_siblings) > 1
+
+            if has_multi_domain_group:
+                primary_dom = resolvable_siblings[0]
+                joined_doms = " + ".join(resolvable_siblings)
+                actions.append({
+                    "action_id": "ssl_unify_san",
+                    "label": f"🔗 Unificar SSL Multi-Dominio (SAN) para {joined_doms}",
+                    "style": "primary",
+                    "description": (
+                        f"Detectamos que {', '.join(resolvable_siblings)} comparten el mismo sitio/bloque en Nginx. "
+                        f"Emitir un SSL individual para uno sobrescribe e invalida el otro. "
+                        f"Esta acción emite un único certificado SAN auto-renovable (--cert-name {primary_dom} --expand) "
+                        f"que cubre todos a la vez, actualiza Nginx y revalida ambos dominios."
+                    ),
+                    "params": {"domain": primary_dom, "domains": resolvable_siblings},
+                })
+
             if cert_info.get("cert_name") and cert_info.get("authenticator") not in ("manual", "none"):
                 actions.append({
                     "action_id": "ssl_renew_cert",
                     "label": f"🔄 Renovar Certificado '{cert_info['cert_name']}' Ahora (1-Clic)",
-                    "style": "primary",
+                    "style": "secondary" if has_multi_domain_group else "primary",
                     "description": f"Ejecuta 'certbot renew --cert-name {cert_info['cert_name']} --force-renewal' y recarga Nginx sin cortes.",
                     "params": {"cert_name": cert_info["cert_name"], "domain": domain},
                 })
@@ -151,12 +184,12 @@ def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str,
                 actions.append({
                     "action_id": "ssl_wildcard_wizard",
                     "label": f"🌐 Renovar Wildcard *.{base_dom} (Asistente DNS en 2 pasos)",
-                    "style": "primary",
+                    "style": "secondary" if has_multi_domain_group else "primary",
                     "description": f"El certificado actual '*.{base_dom}' es de tipo DNS manual. Este asistente genera aquí mismo el código TXT '_acme-challenge.{base_dom}', comprueba su propagación y renueva los 90 días para TODOS tus subdominios de una sola vez.",
                     "params": {"base_domain": base_dom, "domain": domain},
                 })
 
-            if domain in explicit_nginx_domains:
+            if domain in explicit_nginx_domains and not has_multi_domain_group:
                 actions.append({
                     "action_id": "ssl_issue_http01",
                     "label": f"⚡ Emitir SSL Individual Auto-Renovable para {domain}",
@@ -469,30 +502,53 @@ def execute_ssl_renew_cert(cert_name: str, domain: str = "") -> Tuple[bool, str]
     return True, f"Certificado '{cert_name}' renovado por 90 días y Nginx recargado."
 
 
-def execute_ssl_issue_http01(domain: str) -> Tuple[bool, str]:
-    code, out, err = _host_run(
-        [
-            "/usr/bin/certbot",
-            "--nginx",
-            "-d",
-            domain,
-            "--non-interactive",
-            "--agree-tos",
-            "--register-unsafely-without-email",
-            "--redirect",
-        ],
-        timeout=120,
-    )
+def execute_ssl_issue_http01(domain: str, domains: Optional[List[str]] = None) -> Tuple[bool, str]:
+    clean_dom = (domain or "").strip().lower()
+    raw_list = [str(d).strip().lower() for d in (domains or []) if str(d).strip()]
+    if not raw_list:
+        raw_list = _get_nginx_sibling_domains(clean_dom)
+    if clean_dom and clean_dom not in raw_list:
+        raw_list.insert(0, clean_dom)
+
+    # Filtrar solo dominios que resuelven en DNS para evitar fallos de Certbot por alias muertos
+    resolvable = [d for d in dict.fromkeys(raw_list) if health_monitor._resolves_in_dns(d)]
+    target_domains = sorted(resolvable or ([clean_dom] if clean_dom else []), key=lambda x: (x.startswith("www."), len(x), x))
+    if not target_domains:
+        return False, "No se especificó ningún dominio válido para emitir el certificado SSL."
+
+    primary = target_domains[0]
+    cmd = ["/usr/bin/certbot", "--nginx"]
+    for d in target_domains:
+        cmd.extend(["-d", d])
+    cmd.extend([
+        "--cert-name",
+        primary,
+        "--expand",
+        "--non-interactive",
+        "--agree-tos",
+        "--register-unsafely-without-email",
+        "--redirect",
+    ])
+
+    code, out, err = _host_run(cmd, timeout=150)
     if code != 0:
-        return False, f"Certbot HTTP-01 falló para '{domain}': {(err or out)[-260:]}"
+        return False, f"Certbot HTTP-01 falló para '{', '.join(target_domains)}': {(err or out)[-260:]}"
 
     _host_run(["/bin/systemctl", "reload", "nginx"])
     health_monitor.run_ssl_checks()
     targets = health_monitor.discover_monitored_targets()
-    t_obj = next((t for t in targets if t["domain"] == domain), None)
-    if t_obj:
-        security_scanner.scan_single_target(t_obj)
-    return True, f"Certificado SSL auto-renovable instalado exitosamente en '{domain}'."
+    for dom in target_domains:
+        t_obj = next((t for t in targets if t["domain"] == dom), None)
+        if t_obj:
+            security_scanner.scan_single_target(t_obj)
+
+    if len(target_domains) > 1:
+        return True, f"Certificado SSL multi-dominio (SAN) unificado e instalado para {', '.join(target_domains)} (--cert-name {primary})."
+    return True, f"Certificado SSL auto-renovable instalado exitosamente en '{primary}'."
+
+
+def execute_ssl_unify_san(domain: str, domains: Optional[List[str]] = None) -> Tuple[bool, str]:
+    return execute_ssl_issue_http01(domain=domain, domains=domains)
 
 
 def execute_https_redirect(domain: str) -> Tuple[bool, str]:

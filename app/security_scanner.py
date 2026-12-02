@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Tuple
 
 import dns.resolver
 
+import discovery
 import health_monitor
 import storage
 
@@ -192,13 +193,29 @@ def scan_single_target(target: Dict[str, Any]) -> Dict[str, Any]:
             "detail": f"Quedan solo {days_left} días ({not_after}). Verifique renovación de Certbot.",
         })
     else:
-        findings.append({
-            "control": "SOS-TLS-01",
-            "title": "Certificado SSL inválido o sin HTTPS activo",
-            "status": "fail",
-            "points": "0/20",
-            "detail": ssl_err or "El sitio no presenta un certificado TLS válido en el puerto 443.",
-        })
+        nginx_map = discovery.parse_nginx_domain_mapping()
+        siblings = (nginx_map.get("domain_groups") or {}).get(dom.lower(), [])
+        if len(siblings) > 1:
+            others = ", ".join(s for s in siblings if s != dom.lower())
+            findings.append({
+                "control": "SOS-TLS-01",
+                "title": "Conflicto SSL multi-dominio en Nginx (certificado no cubre todos los alias)",
+                "status": "fail",
+                "points": "0/20",
+                "detail": (
+                    f"Comparte bloque/sitio en Nginx con {others}. "
+                    f"Use el botón Fix para emitir un certificado unificado (SAN) para {' + '.join(siblings)}. "
+                    f"Detalle: {ssl_err or 'certificado inválido'}"
+                ),
+            })
+        else:
+            findings.append({
+                "control": "SOS-TLS-01",
+                "title": "Certificado SSL inválido o sin HTTPS activo",
+                "status": "fail",
+                "points": "0/20",
+                "detail": ssl_err or "El sitio no presenta un certificado TLS válido en el puerto 443.",
+            })
 
     # 2. Redirección HTTP -> HTTPS (10 pts)
     http_code, http_hdrs, _, _ = _http_fetch(f"http://{dom}/", follow_redirects=False)

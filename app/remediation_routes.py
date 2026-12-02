@@ -72,7 +72,15 @@ async def execute_fix_action(request: Request):
                 domain=str(params.get("domain") or ""),
             )
         elif action_id == "ssl_issue_http01":
-            ok, msg = remediation.execute_ssl_issue_http01(domain=str(params.get("domain") or ""))
+            ok, msg = remediation.execute_ssl_issue_http01(
+                domain=str(params.get("domain") or ""),
+                domains=params.get("domains") if isinstance(params.get("domains"), list) else None,
+            )
+        elif action_id == "ssl_unify_san":
+            ok, msg = remediation.execute_ssl_unify_san(
+                domain=str(params.get("domain") or ""),
+                domains=params.get("domains") if isinstance(params.get("domains"), list) else None,
+            )
         elif action_id == "https_redirect":
             ok, msg = remediation.execute_https_redirect(domain=str(params.get("domain") or ""))
         elif action_id == "ssl_wildcard_start":

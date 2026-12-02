@@ -251,6 +251,7 @@ def parse_nginx_domain_mapping() -> Dict[str, Any]:
     port_to_domains: Dict[int, List[str]] = {}
     db_to_domain: Dict[str, str] = {}
     all_domains: List[str] = []
+    domain_groups: Dict[str, List[str]] = {}
 
     search_dirs = []
     for d in (NGINX_SITES_PATH, "/hostfs/etc/nginx/sites-enabled", "/hostfs/etc/nginx/conf.d"):
@@ -258,7 +259,12 @@ def parse_nginx_domain_mapping() -> Dict[str, Any]:
             search_dirs.append(d)
 
     if not search_dirs:
-        return {"port_to_domains": port_to_domains, "db_to_domain": db_to_domain, "all_domains": all_domains}
+        return {
+            "port_to_domains": port_to_domains,
+            "db_to_domain": db_to_domain,
+            "all_domains": all_domains,
+            "domain_groups": domain_groups,
+        }
 
     seen_realpaths = set()
     contents: List[str] = []
@@ -334,6 +340,16 @@ def parse_nginx_domain_mapping() -> Dict[str, Any]:
                     for d in domains:
                         if d not in port_to_domains[port]:
                             port_to_domains[port].append(d)
+                # Registrar grupos de dominios que comparten el mismo bloque server {} en Nginx (ej. dominio.com + www.dominio.com)
+                explicit_block_doms = list(dict.fromkeys(
+                    d.lower() for d in domains if not d.startswith("*.")
+                ))
+                if len(explicit_block_doms) > 1:
+                    ordered_grp = sorted(explicit_block_doms, key=lambda x: (x.startswith("www."), len(x), x))
+                    for d_low in ordered_grp:
+                        existing = domain_groups.get(d_low, [])
+                        merged = list(dict.fromkeys(existing + ordered_grp))
+                        domain_groups[d_low] = sorted(merged, key=lambda x: (x.startswith("www."), len(x), x))
                 for d in domains:
                     if d.startswith("*."):
                         continue
@@ -342,7 +358,25 @@ def parse_nginx_domain_mapping() -> Dict[str, Any]:
                         db_to_domain[sub] = f"https://{d}"
         except Exception:
             continue
-    return {"port_to_domains": port_to_domains, "db_to_domain": db_to_domain, "all_domains": all_domains}
+
+    # También detectar pares apex + www que apunten al mismo puerto aunque estén en bloques separados
+    for _, doms in port_to_domains.items():
+        clean_doms = {d.lower() for d in doms if d and not d.startswith("*.")}
+        for d_low in list(clean_doms):
+            if d_low.startswith("www."):
+                apex = d_low[4:]
+                if apex in clean_doms:
+                    pair = [apex, d_low]
+                    for item in pair:
+                        merged = list(dict.fromkeys(domain_groups.get(item, []) + pair))
+                        domain_groups[item] = sorted(merged, key=lambda x: (x.startswith("www."), len(x), x))
+
+    return {
+        "port_to_domains": port_to_domains,
+        "db_to_domain": db_to_domain,
+        "all_domains": all_domains,
+        "domain_groups": domain_groups,
+    }
 
 
 def discover_odoo_containers(port_to_domains: Dict[int, List[str]]) -> List[Dict[str, Any]]:
