@@ -50,38 +50,156 @@ def _host_run(cmd: List[str], timeout: int = 90, input_bytes: Optional[bytes] = 
 
 # --- Diagnóstico Inteligente de Opciones de Remediación ---
 
+def _iter_host_nginx_files() -> List[Tuple[str, str]]:
+    """Devuelve pares (host_path, container_path) únicos de archivos Nginx activos en el host."""
+    seen = set()
+    out: List[Tuple[str, str]] = []
+    for sdir in (discovery.NGINX_SITES_PATH, "/hostfs/etc/nginx/sites-enabled", "/hostfs/etc/nginx/conf.d"):
+        if not sdir or not os.path.isdir(sdir):
+            continue
+        for entry in sorted(os.listdir(sdir)):
+            fp = os.path.join(sdir, entry)
+            if os.path.islink(fp):
+                link_dest = os.readlink(fp)
+                host_path = link_dest if link_dest.startswith("/") else os.path.normpath(os.path.join("/etc/nginx/sites-enabled", link_dest))
+            elif fp.startswith("/hostfs/"):
+                host_path = fp[len("/hostfs"):]
+            else:
+                host_path = fp
+            container_path = os.path.join("/hostfs", host_path.lstrip("/")) if not host_path.startswith("/hostfs/") else host_path
+            if host_path in seen or not os.path.isfile(container_path):
+                continue
+            seen.add(host_path)
+            out.append((host_path, container_path))
+    return out
+
+
+def _inspect_nginx_ssl_context(domain: str) -> Dict[str, Any]:
+    """Inspecciona en Nginx si 'domain' tiene bloque propio o está cubierto por un bloque wildcard (*.base)."""
+    dom = (domain or "").strip().lower()
+    parts = dom.split(".")
+    wildcard_cand = "*." + ".".join(parts[1:]) if len(parts) >= 3 else ""
+
+    has_dedicated_block = False
+    dedicated_cert_names: List[str] = []
+    matching_wildcard_blocks: List[Dict[str, str]] = []
+    all_nginx_cert_names = set()
+
+    for host_path, container_path in _iter_host_nginx_files():
+        try:
+            with open(container_path, "r", encoding="utf-8", errors="ignore") as f:
+                raw_txt = f.read()
+        except Exception:
+            continue
+        clean_txt = "\n".join(ln for ln in raw_txt.splitlines() if not ln.lstrip().startswith("#"))
+        for m_all in re.findall(r"ssl_certificate\s+/etc/letsencrypt/live/([^/\s;]+)/", clean_txt):
+            all_nginx_cert_names.add(m_all.strip())
+
+        for hdr, body in discovery._extract_nginx_blocks(clean_txt, "server"):
+            if hdr:
+                continue
+            snames: List[str] = []
+            for sn in re.findall(r"server_name\s+([^;]+);", body):
+                for item in sn.split():
+                    item_l = item.strip().lower()
+                    if item_l and item_l != "_":
+                        snames.append(item_l)
+            certs_in_block = re.findall(r"ssl_certificate\s+/etc/letsencrypt/live/([^/\s;]+)/", body)
+            if dom in snames:
+                has_dedicated_block = True
+                for cn in certs_in_block:
+                    if cn not in dedicated_cert_names:
+                        dedicated_cert_names.append(cn)
+            if wildcard_cand and wildcard_cand in snames:
+                matching_wildcard_blocks.append({
+                    "filepath": host_path,
+                    "wildcard": wildcard_cand,
+                    "cert_name": certs_in_block[0] if certs_in_block else "",
+                })
+
+    return {
+        "has_dedicated_block": has_dedicated_block,
+        "served_by_wildcard_block": (not has_dedicated_block) and bool(matching_wildcard_blocks),
+        "dedicated_cert_names": dedicated_cert_names,
+        "matching_wildcard_blocks": matching_wildcard_blocks,
+        "all_nginx_cert_names": all_nginx_cert_names,
+    }
+
+
 def _find_certbot_renewal_info(domain: str) -> Dict[str, Any]:
     """Busca en /hostfs/etc/letsencrypt/renewal/*.conf qué certificado cubre este dominio y su método."""
-    parts = domain.lower().split(".")
-    wildcard_cand = "*." + ".".join(parts[1:]) if len(parts) >= 2 else ""
+    dom_l = (domain or "").strip().lower()
+    parts = dom_l.split(".")
+    base_dom = ".".join(parts[1:]) if len(parts) >= 3 else ""
+    wildcard_cand = f"*.{base_dom}" if base_dom else ""
 
-    exact_match = None
-    wildcard_match = None
+    ssl_ctx = _inspect_nginx_ssl_context(dom_l)
+    nginx_certs = ssl_ctx["all_nginx_cert_names"]
+    dedicated_certs = ssl_ctx["dedicated_cert_names"]
+
+    exact_matches: List[Dict[str, Any]] = []
+    wildcard_matches: List[Dict[str, Any]] = []
 
     for conf_path in sorted(glob.glob("/hostfs/etc/letsencrypt/renewal/*.conf")):
         cert_name = os.path.basename(conf_path)[:-5]
         try:
+            if os.path.getsize(conf_path) == 0:
+                continue
             with open(conf_path, "r", encoding="utf-8", errors="ignore") as f:
                 txt = f.read()
         except Exception:
             continue
+        if not txt.strip():
+            continue
         auth_m = re.search(r"^\s*authenticator\s*=\s*(\S+)", txt, re.MULTILINE)
         authenticator = auth_m.group(1).strip() if auth_m else "unknown"
+        cn_l = cert_name.lower()
 
-        # Revisar nombre del certificado o dominios cubiertos
-        if cert_name.lower() == domain.lower():
-            exact_match = {"cert_name": cert_name, "authenticator": authenticator, "is_wildcard": False}
-            break
-        if wildcard_cand and cert_name.lower() == ".".join(parts[1:]):
-            wildcard_match = {
+        if cn_l == dom_l or cn_l.startswith(dom_l + "-"):
+            exact_matches.append({
                 "cert_name": cert_name,
-                "base_domain": ".".join(parts[1:]),
-                "wildcard_domain": wildcard_cand,
                 "authenticator": authenticator,
+                "is_wildcard": False,
+                "in_nginx": cert_name in nginx_certs,
+                "in_dedicated": cert_name in dedicated_certs,
+            })
+        elif base_dom and (cn_l == base_dom or cn_l.startswith(base_dom + "-")):
+            wildcard_matches.append({
+                "cert_name": cert_name,
+                "authenticator": authenticator,
+                "base_domain": base_dom,
+                "wildcard_domain": wildcard_cand,
                 "is_wildcard": True,
-            }
+                "in_nginx": cert_name in nginx_certs,
+                "in_dedicated": cert_name in dedicated_certs,
+            })
 
-    return exact_match or wildcard_match or {"cert_name": "", "authenticator": "none", "is_wildcard": False}
+    # Preferir el certificado que Nginx está referenciando realmente en el bloque de este dominio
+    chosen = None
+    for cand in wildcard_matches:
+        if cand["in_dedicated"]:
+            chosen = cand
+            break
+    if not chosen:
+        for cand in exact_matches:
+            if cand["in_dedicated"]:
+                chosen = cand
+                break
+    if not chosen and ssl_ctx["served_by_wildcard_block"] and wildcard_matches:
+        wildcard_matches.sort(key=lambda x: (not x["in_nginx"], x["cert_name"]))
+        chosen = wildcard_matches[0]
+    if not chosen and exact_matches:
+        exact_matches.sort(key=lambda x: (not x["in_nginx"], x["cert_name"]))
+        chosen = exact_matches[0]
+    if not chosen and wildcard_matches:
+        wildcard_matches.sort(key=lambda x: (not x["in_nginx"], x["cert_name"]))
+        chosen = wildcard_matches[0]
+
+    result = dict(chosen) if chosen else {"cert_name": "", "authenticator": "none", "is_wildcard": False}
+    result["has_dedicated_block"] = ssl_ctx["has_dedicated_block"]
+    result["served_by_wildcard_block"] = ssl_ctx["served_by_wildcard_block"]
+    result["matching_wildcard_blocks"] = ssl_ctx["matching_wildcard_blocks"]
+    return result
 
 
 def _find_related_containers_for_domain(domain: str) -> List[Dict[str, Any]]:
@@ -150,9 +268,25 @@ def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str,
                 "params": {"domain": domain},
             })
         else:
+            served_by_wc = bool(cert_info.get("served_by_wildcard_block"))
+            uses_wc_cert = bool(cert_info.get("is_wildcard"))
             siblings = _get_nginx_sibling_domains(domain, nginx_map)
             resolvable_siblings = [d for d in siblings if health_monitor._resolves_in_dns(d)]
-            has_multi_domain_group = len(resolvable_siblings) > 1
+            has_multi_domain_group = (not served_by_wc) and len(resolvable_siblings) > 1
+
+            if uses_wc_cert and cert_info.get("authenticator") == "manual":
+                base_dom = cert_info["base_domain"]
+                wc_cert_name = cert_info.get("cert_name") or base_dom
+                actions.append({
+                    "action_id": "ssl_wildcard_wizard",
+                    "label": f"🌐 Renovar Wildcard *.{base_dom} ({wc_cert_name}) — Recomendado",
+                    "style": "primary",
+                    "description": (
+                        f"Este dominio está cubierto por el certificado wildcard '*.{base_dom}' ({wc_cert_name}). "
+                        f"Renovar el wildcard actualiza todos los subdominios de una sola vez sin riesgo de dañar otros sitios en Nginx."
+                    ),
+                    "params": {"base_domain": base_dom, "cert_name": wc_cert_name, "domain": domain},
+                })
 
             if has_multi_domain_group:
                 primary_dom = resolvable_siblings[0]
@@ -160,7 +294,7 @@ def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str,
                 actions.append({
                     "action_id": "ssl_unify_san",
                     "label": f"🔗 Unificar SSL Multi-Dominio (SAN) para {joined_doms}",
-                    "style": "primary",
+                    "style": "secondary" if actions else "primary",
                     "description": (
                         f"Detectamos que {', '.join(resolvable_siblings)} comparten el mismo sitio/bloque en Nginx. "
                         f"Emitir un SSL individual para uno sobrescribe e invalida el otro. "
@@ -174,27 +308,24 @@ def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str,
                 actions.append({
                     "action_id": "ssl_renew_cert",
                     "label": f"🔄 Renovar Certificado '{cert_info['cert_name']}' Ahora (1-Clic)",
-                    "style": "secondary" if has_multi_domain_group else "primary",
+                    "style": "secondary" if actions else "primary",
                     "description": f"Ejecuta 'certbot renew --cert-name {cert_info['cert_name']} --force-renewal' y recarga Nginx sin cortes.",
                     "params": {"cert_name": cert_info["cert_name"], "domain": domain},
                 })
 
-            if cert_info.get("is_wildcard") and cert_info.get("authenticator") == "manual":
-                base_dom = cert_info["base_domain"]
-                actions.append({
-                    "action_id": "ssl_wildcard_wizard",
-                    "label": f"🌐 Renovar Wildcard *.{base_dom} (Asistente DNS en 2 pasos)",
-                    "style": "secondary" if has_multi_domain_group else "primary",
-                    "description": f"El certificado actual '*.{base_dom}' es de tipo DNS manual. Este asistente genera aquí mismo el código TXT '_acme-challenge.{base_dom}', comprueba su propagación y renueva los 90 días para TODOS tus subdominios de una sola vez.",
-                    "params": {"base_domain": base_dom, "domain": domain},
-                })
-
-            if domain in explicit_nginx_domains and not has_multi_domain_group:
+            # Solo ofrecer SSL individual si tiene su propio bloque server_name (NUNCA sobre un bloque wildcard *.dominio)
+            if domain in explicit_nginx_domains and cert_info.get("has_dedicated_block") and not served_by_wc and not has_multi_domain_group:
                 actions.append({
                     "action_id": "ssl_issue_http01",
-                    "label": f"⚡ Emitir SSL Individual Auto-Renovable para {domain}",
+                    "label": (
+                        f"⚡ Migrar '{domain}' a SSL Individual Auto-Renovable (protegiendo wildcard)"
+                        if uses_wc_cert
+                        else f"⚡ Emitir SSL Individual Auto-Renovable para {domain}"
+                    ),
                     "style": "secondary" if actions else "primary",
-                    "description": f"Como '{domain}' tiene su propio server_name en Nginx, Certbot puede instalarle un certificado propio por HTTP-01 que se renovará solo cada 60 días sin registros TXT.",
+                    "description": (
+                        f"'{domain}' tiene su propio bloque server_name en Nginx. Certbot instalará un certificado HTTP-01 solo en su bloque y el panel verificará que ningún bloque wildcard (*.dominio) sea alterado."
+                    ),
                     "params": {"domain": domain},
                 })
 
@@ -252,7 +383,8 @@ def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str,
         })
 
     elif control == "SOS-TLS-02":
-        if domain in explicit_nginx_domains:
+        cert_info = _find_certbot_renewal_info(domain)
+        if domain in explicit_nginx_domains and cert_info.get("has_dedicated_block") and not cert_info.get("is_wildcard"):
             actions.append({
                 "action_id": "https_redirect",
                 "label": f"🔀 Activar Redirección HTTP → HTTPS en {domain}",
@@ -502,6 +634,97 @@ def execute_ssl_renew_cert(cert_name: str, domain: str = "") -> Tuple[bool, str]
     return True, f"Certificado '{cert_name}' renovado por 90 días y Nginx recargado."
 
 
+def _snapshot_nginx_wildcard_ssl_blocks() -> Dict[str, List[Dict[str, Any]]]:
+    """Guarda las directivas ssl_certificate* de cada bloque server_name *... en Nginx antes de ejecutar Certbot."""
+    snap: Dict[str, List[Dict[str, Any]]] = {}
+    for host_path, container_path in _iter_host_nginx_files():
+        try:
+            with open(container_path, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()
+        except Exception:
+            continue
+        wc_blocks = []
+        for hdr, body in discovery._extract_nginx_blocks(txt, "server"):
+            if hdr:
+                continue
+            snames = re.findall(r"server_name\s+([^;]+);", body)
+            wc_names = [s.strip().lower() for sn in snames for s in sn.split() if s.strip().startswith("*.")]
+            if not wc_names:
+                continue
+            ssl_lines = [
+                ln for ln in body.splitlines()
+                if re.match(r"^\s*ssl_(certificate|certificate_key|trusted_certificate)\s+", ln)
+            ]
+            if ssl_lines:
+                wc_blocks.append({
+                    "wildcards": sorted(set(wc_names)),
+                    "ssl_lines": ssl_lines,
+                })
+        if wc_blocks:
+            snap[host_path] = wc_blocks
+    return snap
+
+
+def _restore_modified_wildcard_ssl_blocks(snap: Dict[str, List[Dict[str, Any]]]) -> List[str]:
+    """Si Certbot modificó algún bloque server_name *... en Nginx, restaura sus directivas SSL wildcard originales."""
+    restored: List[str] = []
+    for host_path, saved_blocks in snap.items():
+        container_path = os.path.join("/hostfs", host_path.lstrip("/"))
+        if not os.path.isfile(container_path):
+            continue
+        try:
+            with open(container_path, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()
+        except Exception:
+            continue
+
+        new_txt = txt
+        changed = False
+        for saved in saved_blocks:
+            target_wcs = saved["wildcards"]
+            orig_ssl_lines = saved["ssl_lines"]
+            for hdr, body in discovery._extract_nginx_blocks(new_txt, "server"):
+                if hdr:
+                    continue
+                snames = re.findall(r"server_name\s+([^;]+);", body)
+                wc_names = sorted({s.strip().lower() for sn in snames for s in sn.split() if s.strip().startswith("*.")})
+                if wc_names != target_wcs:
+                    continue
+                cur_ssl_lines = [
+                    ln for ln in body.splitlines()
+                    if re.match(r"^\s*ssl_(certificate|certificate_key|trusted_certificate)\s+", ln)
+                ]
+                if cur_ssl_lines != orig_ssl_lines:
+                    # Reemplazar las líneas ssl_certificate* del bloque wildcard por las originales
+                    filtered_lines = [
+                        ln for ln in body.splitlines()
+                        if not re.match(r"^\s*ssl_(certificate|certificate_key|trusted_certificate)\s+", ln)
+                    ]
+                    # Insertar justo después de server_name
+                    rebuilt_lines = []
+                    inserted = False
+                    for ln in filtered_lines:
+                        rebuilt_lines.append(ln)
+                        if not inserted and "server_name" in ln:
+                            rebuilt_lines.extend(orig_ssl_lines)
+                            inserted = True
+                    if not inserted:
+                        rebuilt_lines.extend(orig_ssl_lines)
+                    rebuilt_body = "\n".join(rebuilt_lines)
+                    new_txt = new_txt.replace(body, rebuilt_body, 1)
+                    changed = True
+                    restored.extend(target_wcs)
+                    break
+
+        if changed:
+            _host_run(["/usr/bin/tee", host_path], input_bytes=new_txt.encode("utf-8"))
+            t_code, _, _ = _host_run(["/usr/sbin/nginx", "-t"])
+            if t_code != 0:
+                _host_run(["/usr/bin/tee", host_path], input_bytes=txt.encode("utf-8"))
+                restored.clear()
+    return sorted(set(restored))
+
+
 def execute_ssl_issue_http01(domain: str, domains: Optional[List[str]] = None) -> Tuple[bool, str]:
     clean_dom = (domain or "").strip().lower()
     raw_list = [str(d).strip().lower() for d in (domains or []) if str(d).strip()]
@@ -515,6 +738,20 @@ def execute_ssl_issue_http01(domain: str, domains: Optional[List[str]] = None) -
     target_domains = sorted(resolvable or ([clean_dom] if clean_dom else []), key=lambda x: (x.startswith("www."), len(x), x))
     if not target_domains:
         return False, "No se especificó ningún dominio válido para emitir el certificado SSL."
+
+    # Guardrail crítico: NUNCA ejecutar certbot --nginx sobre un dominio servido por un bloque wildcard (*.base)
+    # sin su propio bloque server_name, porque Certbot sobrescribiría el SSL del bloque wildcard dañando todos los demás sitios.
+    for dom in target_domains:
+        ctx = _inspect_nginx_ssl_context(dom)
+        if ctx["served_by_wildcard_block"]:
+            wc_name = ctx["matching_wildcard_blocks"][0]["wildcard"]
+            return (
+                False,
+                f"Bloqueado por seguridad: '{dom}' está atendido por el bloque wildcard '{wc_name}' en Nginx sin bloque server_name propio. "
+                f"Emitir un SSL individual sobrescribiría el wildcard y dañaría los demás subdominios. Renueve el certificado Wildcard '{wc_name}' en su lugar.",
+            )
+
+    wildcard_snap = _snapshot_nginx_wildcard_ssl_blocks()
 
     primary = target_domains[0]
     cmd = ["/usr/bin/certbot", "--nginx"]
@@ -531,6 +768,8 @@ def execute_ssl_issue_http01(domain: str, domains: Optional[List[str]] = None) -
     ])
 
     code, out, err = _host_run(cmd, timeout=150)
+    restored_wcs = _restore_modified_wildcard_ssl_blocks(wildcard_snap)
+
     if code != 0:
         return False, f"Certbot HTTP-01 falló para '{', '.join(target_domains)}': {(err or out)[-260:]}"
 
@@ -542,9 +781,10 @@ def execute_ssl_issue_http01(domain: str, domains: Optional[List[str]] = None) -
         if t_obj:
             security_scanner.scan_single_target(t_obj)
 
+    wc_note = f" (protección activa: bloque wildcard {', '.join(restored_wcs)} preservado intacto)" if restored_wcs else ""
     if len(target_domains) > 1:
-        return True, f"Certificado SSL multi-dominio (SAN) unificado e instalado para {', '.join(target_domains)} (--cert-name {primary})."
-    return True, f"Certificado SSL auto-renovable instalado exitosamente en '{primary}'."
+        return True, f"Certificado SSL multi-dominio (SAN) unificado e instalado para {', '.join(target_domains)} (--cert-name {primary}).{wc_note}"
+    return True, f"Certificado SSL auto-renovable instalado exitosamente en '{primary}'.{wc_note}"
 
 
 def execute_ssl_unify_san(domain: str, domains: Optional[List[str]] = None) -> Tuple[bool, str]:
@@ -552,16 +792,30 @@ def execute_ssl_unify_san(domain: str, domains: Optional[List[str]] = None) -> T
 
 
 def execute_https_redirect(domain: str) -> Tuple[bool, str]:
+    cert_info = _find_certbot_renewal_info(domain)
+    if cert_info.get("is_wildcard") or cert_info.get("served_by_wildcard_block"):
+        return (
+            False,
+            f"Bloqueado por seguridad: '{domain}' usa un certificado wildcard. Ejecutar 'certbot --nginx --redirect' reemplazaría su certificado wildcard; configure 'return 301 https://$host$request_uri;' manualmente en el bloque HTTP de Nginx.",
+        )
     return execute_ssl_issue_http01(domain)
 
 
 # --- Asistente Guiado Wildcard DNS-01 en 2 Pasos (sin SSH) ---
 
-def start_wildcard_dns_challenge(base_domain: str) -> Dict[str, Any]:
+def start_wildcard_dns_challenge(base_domain: str, cert_name: str = "") -> Dict[str, Any]:
     """Lanza Certbot manual DNS-01 en segundo plano en el host y captura los valores TXT requeridos."""
     clean_base = re.sub(r"[^a-z0-9.\-]", "", base_domain.lower().strip("."))
     if not clean_base or "." not in clean_base:
         return {"ok": False, "message": "Dominio base inválido."}
+
+    # Detectar el cert_name real en uso (ej. puntosdeventa.co-0001) para renovar el certificado activo en Nginx
+    resolved_cert_name = re.sub(r"[^a-zA-Z0-9.\-_]", "", (cert_name or "").strip())
+    if not resolved_cert_name:
+        info = _find_certbot_renewal_info(f"www.{clean_base}")
+        if info.get("is_wildcard") and info.get("cert_name"):
+            resolved_cert_name = info["cert_name"]
+    resolved_cert_name = resolved_cert_name or clean_base
 
     # Terminar proceso certbot previo si quedó esperando confirmación y limpiar directorio
     _host_run([
@@ -596,7 +850,7 @@ rm -f {WILDCARD_STATE_DIR}/tokens.txt
         f"--manual-cleanup-hook {WILDCARD_STATE_DIR}/cleanup_hook.sh "
         f"--non-interactive --agree-tos --manual-public-ip-logging-ok "
         f"--register-unsafely-without-email --force-renewal "
-        f"--cert-name {clean_base} -d '*.{clean_base}' -d '{clean_base}' "
+        f"--cert-name {resolved_cert_name} -d '*.{clean_base}' -d '{clean_base}' "
         f"> {WILDCARD_STATE_DIR}/certbot.log 2>&1 & echo $! > {WILDCARD_STATE_DIR}/pid"
     )
     _host_run(["/bin/sh", "-c", bg_cmd])

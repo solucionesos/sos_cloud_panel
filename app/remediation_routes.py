@@ -84,7 +84,10 @@ async def execute_fix_action(request: Request):
         elif action_id == "https_redirect":
             ok, msg = remediation.execute_https_redirect(domain=str(params.get("domain") or ""))
         elif action_id == "ssl_wildcard_start":
-            res = remediation.start_wildcard_dns_challenge(base_domain=str(params.get("base_domain") or ""))
+            res = remediation.start_wildcard_dns_challenge(
+                base_domain=str(params.get("base_domain") or ""),
+                cert_name=str(params.get("cert_name") or ""),
+            )
             audit.log_event(request, "fix.ssl_wildcard_start", target=str(params.get("base_domain") or ""), status="ok" if res.get("ok") else "error", detail=res.get("message", ""))
             return JSONResponse(res, status_code=200 if res.get("ok") else 400)
         elif action_id == "ssl_wildcard_complete":
