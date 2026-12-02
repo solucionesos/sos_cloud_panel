@@ -395,15 +395,16 @@ def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str,
         })
 
     elif control == "SOS-TLS-02":
-        cert_info = _find_certbot_renewal_info(domain)
-        if domain in explicit_nginx_domains and cert_info.get("has_dedicated_block") and not cert_info.get("is_wildcard"):
-            actions.append({
-                "action_id": "https_redirect",
-                "label": f"🔀 Activar Redirección HTTP → HTTPS en {domain}",
-                "style": "primary",
-                "description": f"Ejecuta Certbot Nginx para configurar redirección 301 hacia HTTPS en {domain}.",
-                "params": {"domain": domain},
-            })
+        actions.append({
+            "action_id": "https_redirect",
+            "label": f"🔀 Activar Redirección HTTP → HTTPS (301) en {domain}",
+            "style": "primary",
+            "description": (
+                f"Agrega un bloque 'listen 80; server_name {domain}; return 301 https://$host$request_uri;' "
+                f"en /etc/nginx/conf.d/sos_https_redirects.conf validando con 'nginx -t' (sin modificar certificados SSL ni bloques wildcard)."
+            ),
+            "params": {"domain": domain},
+        })
 
     elif control == "SOS-ODOO-DBMGR":
         targets = health_monitor.discover_monitored_targets()
@@ -804,13 +805,54 @@ def execute_ssl_unify_san(domain: str, domains: Optional[List[str]] = None) -> T
 
 
 def execute_https_redirect(domain: str) -> Tuple[bool, str]:
-    cert_info = _find_certbot_renewal_info(domain)
-    if cert_info.get("is_wildcard") or cert_info.get("served_by_wildcard_block"):
-        return (
-            False,
-            f"Bloqueado por seguridad: '{domain}' usa un certificado wildcard. Ejecutar 'certbot --nginx --redirect' reemplazaría su certificado wildcard; configure 'return 301 https://$host$request_uri;' manualmente en el bloque HTTP de Nginx.",
+    """Configura redirección HTTP (80) -> HTTPS (301) pura en Nginx sin tocar certificados SSL ni bloques wildcard."""
+    dom = health_monitor._clean_domain(domain)
+    if not dom or dom.startswith("*."):
+        return False, "Dominio inválido para redirección HTTP → HTTPS."
+
+    conf_host_path = "/etc/nginx/conf.d/sos_https_redirects.conf"
+    conf_container_path = f"/hostfs{conf_host_path}"
+    orig_txt = ""
+    if os.path.isfile(conf_container_path):
+        try:
+            with open(conf_container_path, "r", encoding="utf-8", errors="ignore") as f:
+                orig_txt = f.read()
+        except Exception:
+            orig_txt = ""
+
+    # Evitar duplicar si ya existe un bloque para este dominio en sos_https_redirects.conf
+    already_present = bool(re.search(rf"(?m)^\s*server_name\s+[^;]*\b{re.escape(dom)}\b[^;]*;", orig_txt))
+    if not already_present:
+        header = "# Managed by SOS Cloud Control Panel — Redirecciones HTTP -> HTTPS (301)\n"
+        base_txt = orig_txt if orig_txt.strip() else header
+        if not base_txt.endswith("\n"):
+            base_txt += "\n"
+        new_block = (
+            f"\nserver {{\n"
+            f"    listen 80;\n"
+            f"    server_name {dom};\n"
+            f"    return 301 https://$host$request_uri;\n"
+            f"}}\n"
         )
-    return execute_ssl_issue_http01(domain)
+        new_txt = base_txt + new_block
+        _host_run(["/usr/bin/tee", conf_host_path], input_bytes=new_txt.encode("utf-8"))
+
+        t_code, t_out, t_err = _host_run(["/usr/sbin/nginx", "-t"])
+        if t_code != 0:
+            if orig_txt:
+                _host_run(["/usr/bin/tee", conf_host_path], input_bytes=orig_txt.encode("utf-8"))
+            else:
+                _host_run(["/bin/rm", "-f", conf_host_path])
+            return False, f"Rollback automático aplicado porque 'nginx -t' falló: {(t_err or t_out)[-240:]}"
+
+        _host_run(["/bin/systemctl", "reload", "nginx"])
+
+    targets = health_monitor.discover_monitored_targets()
+    t_obj = next((t for t in targets if t["domain"] == dom), None)
+    if t_obj:
+        security_scanner.scan_single_target(t_obj)
+
+    return True, f"Redirección 301 HTTP → HTTPS activada en {conf_host_path} para '{dom}', validada con 'nginx -t' y Nginx recargado."
 
 
 # --- Asistente Guiado Wildcard DNS-01 en 2 Pasos (sin SSH) ---
