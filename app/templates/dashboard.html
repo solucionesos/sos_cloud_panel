@@ -1989,7 +1989,8 @@
                                 ${findingsHtml}
                                 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.6rem;">
                                     <span style="font-size:0.75rem;color:var(--sos-muted);">Último escaneo: ${sec.scanned_at ? fmtTs(sec.scanned_at) : 'Pendiente'} • Emisor SSL: ${escHtml(sl.issuer || '--')}</span>
-                                    <div style="display:flex;gap:0.5rem;">
+                                    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+                                        ${!isUp ? `<button class="btn-secondary" style="min-height:34px;padding:0.35rem 0.85rem;border-color:#fca5a5;color:#991b1b;background:#fef2f2;" onclick="event.stopPropagation();openFixModal('uptime_down', '${escHtml(t.domain)}', '', 'Servicio sin respuesta: ${escHtml(t.domain)}')">🗑️ Gestionar / Quitar de Nginx</button>` : ''}
                                         <a href="${escHtml(t.url)}" target="_blank" class="btn-secondary" style="min-height:34px;padding:0.35rem 0.8rem;">🔗 Visitar Sitio</a>
                                         <button class="btn-sso" style="min-height:34px;padding:0.35rem 0.9rem;" onclick="runSecurityScanSingle('${escHtml(t.domain)}', this)">🔍 Re-escanear este dominio</button>
                                     </div>
@@ -2875,7 +2876,7 @@
                             <div style="font-weight:700;color:var(--sos-dark);font-size:0.88rem;">${escHtml(act.label)}</div>
                             <div style="font-size:0.78rem;color:#4e4640;line-height:1.45;">${escHtml(act.description)}</div>
                             <div>
-                                <button type="button" class="${act.style === 'primary' ? 'btn-sso' : 'btn-secondary'}" style="min-height:35px;padding:0.4rem 0.95rem;" onclick="runSelectedFixAction(${idx}, this)">
+                                <button type="button" class="${act.style === 'primary' ? 'btn-sso' : 'btn-secondary'}" style="min-height:35px;padding:0.4rem 0.95rem;${act.style === 'danger' ? 'border-color:#fca5a5;color:#991b1b;background:#fef2f2;' : ''}" onclick="runSelectedFixAction(${idx}, this)">
                                     ▶ Ejecutar esta solución
                                 </button>
                             </div>

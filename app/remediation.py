@@ -352,6 +352,18 @@ def diagnose_remediation(kind: str, target: str, control: str = "") -> Dict[str,
             ) if not resolves else f"Si '{domain}' está apagado intencionalmente, exclúyelo del monitor para mantener tus KPIs reales.",
             "params": {"domain": domain},
         })
+        if domain in explicit_nginx_domains:
+            actions.append({
+                "action_id": "nginx_remove_domain",
+                "label": f"🗑️ Eliminar '{domain}' de la configuración de Nginx",
+                "style": "danger",
+                "description": (
+                    f"Crea un respaldo de seguridad, elimina los bloques 'server_name {domain}' (y su upstream huérfano si aplica) en Nginx, "
+                    f"valida con 'nginx -t' (con rollback automático si falla), recarga Nginx y cierra las alertas abiertas. "
+                    f"No borra contenedores Docker ni bases de datos."
+                ),
+                "params": {"domain": domain},
+            })
 
     # 3. Espacio en Disco (disk_space)
     elif kind == "disk_space":
@@ -1012,6 +1024,170 @@ def execute_restore_ignored_domain(domain: str) -> Tuple[bool, str]:
     clean = health_monitor._clean_domain(domain)
     health_monitor.remove_ignored_domain(clean)
     return True, f"Dominio '{clean}' reincorporado al monitoreo activo."
+
+
+def _find_nginx_block_spans(content: str, keyword: str) -> List[Tuple[int, int, str, str]]:
+    """Retorna lista de (start_idx, end_idx, header, body) para bloques Nginx de nivel superior."""
+    spans: List[Tuple[int, int, str, str]] = []
+    pattern = re.compile(rf"(?m)^[ \t]*{keyword}\b([^{{;\n]*)\{{")
+    idx = 0
+    n = len(content)
+    while idx < n:
+        m = pattern.search(content, idx)
+        if not m:
+            break
+        start_idx = m.start()
+        header = m.group(1).strip()
+        brace_start = m.end() - 1
+        depth = 0
+        pos = brace_start
+        while pos < n:
+            ch = content[pos]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end_idx = pos + 1
+                    while end_idx < n and content[end_idx] in (" ", "\t"):
+                        end_idx += 1
+                    if end_idx < n and content[end_idx] == "\n":
+                        end_idx += 1
+                    spans.append((start_idx, end_idx, header, content[brace_start + 1 : pos]))
+                    idx = end_idx
+                    break
+            pos += 1
+        else:
+            break
+    return spans
+
+
+def _strip_domain_from_nginx_content(content: str, target_domain: str, panel_port: str) -> Tuple[str, int, List[str]]:
+    """Elimina bloques server {} de target_domain (o solo ese alias si comparte bloque) y upstreams huérfanos."""
+    dom_l = target_domain.lower()
+    spans = _find_nginx_block_spans(content, "server")
+    removed_count = 0
+    referenced_upstreams: List[str] = []
+    replacements: List[Tuple[int, int, str]] = []
+
+    for start_idx, end_idx, header, body in spans:
+        if header:
+            continue
+        clean_body = "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))
+        # Nunca tocar el bloque del propio panel de control
+        if panel_port and re.search(rf"proxy_pass\s+https?://[^:;/\s]+:{re.escape(panel_port)}\b", clean_body):
+            continue
+
+        snames: List[str] = []
+        for sn in re.findall(r"server_name\s+([^;]+);", clean_body):
+            for tok in sn.split():
+                t_l = tok.strip().lower()
+                if t_l and t_l != "_":
+                    snames.append(t_l)
+        if dom_l not in snames:
+            continue
+
+        # Si el bloque tiene un wildcard, nunca borrarlo
+        if any(s.startswith("*.") for s in snames):
+            continue
+
+        other_doms = [s for s in dict.fromkeys(snames) if s != dom_l]
+        if not other_doms:
+            # Bloque exclusivo para este dominio: eliminar el bloque completo
+            replacements.append((start_idx, end_idx, ""))
+            removed_count += 1
+            for up_ref in re.findall(r"proxy_pass\s+https?://([A-Za-z0-9_.\-]+)\s*[;/]", clean_body):
+                if up_ref not in ("127.0.0.1", "localhost") and up_ref not in referenced_upstreams:
+                    referenced_upstreams.append(up_ref)
+        else:
+            # Bloque compartido con otros alias: quitar solo target_domain de server_name
+            block_txt = content[start_idx:end_idx]
+            new_block_txt = re.sub(
+                r"(server_name\s+)([^;]+)(;)",
+                lambda m: m.group(1) + " ".join(tok for tok in m.group(2).split() if tok.strip().lower() != dom_l) + m.group(3),
+                block_txt,
+            )
+            if new_block_txt != block_txt:
+                replacements.append((start_idx, end_idx, new_block_txt))
+                removed_count += 1
+
+    if not replacements:
+        return content, 0, []
+
+    new_content = content
+    for start_idx, end_idx, rep in sorted(replacements, key=lambda x: x[0], reverse=True):
+        new_content = new_content[:start_idx] + rep + new_content[end_idx:]
+
+    # Eliminar upstreams huérfanos que solo usaba el bloque eliminado
+    removed_upstreams: List[str] = []
+    if referenced_upstreams:
+        clean_remaining = "\n".join(ln for ln in new_content.splitlines() if not ln.lstrip().startswith("#"))
+        up_spans = _find_nginx_block_spans(new_content, "upstream")
+        up_reps: List[Tuple[int, int, str]] = []
+        for start_idx, end_idx, header, _ in up_spans:
+            up_name = header.split()[0].strip() if header else ""
+            if up_name in referenced_upstreams:
+                if not re.search(rf"proxy_pass\s+https?://{re.escape(up_name)}\b", clean_remaining):
+                    up_reps.append((start_idx, end_idx, ""))
+                    removed_upstreams.append(up_name)
+        for start_idx, end_idx, rep in sorted(up_reps, key=lambda x: x[0], reverse=True):
+            new_content = new_content[:start_idx] + rep + new_content[end_idx:]
+
+    # Compactar saltos de línea excesivos
+    new_content = re.sub(r"\n{4,}", "\n\n\n", new_content)
+    return new_content, removed_count, removed_upstreams
+
+
+def execute_nginx_remove_domain(domain: str) -> Tuple[bool, str]:
+    """Elimina los bloques server {} de un dominio inactivo en Nginx con respaldo y rollback automático."""
+    dom = health_monitor._clean_domain(domain)
+    if not dom or dom.startswith("*."):
+        return False, "Dominio inválido o wildcard protegido."
+
+    panel_port = os.environ.get("PANEL_PORT", "8095").strip()
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    modified_files: List[Tuple[str, str, str]] = []  # (host_path, orig_txt, backup_path)
+    total_blocks = 0
+    total_upstreams: List[str] = []
+
+    for host_path, container_path in _iter_host_nginx_files():
+        try:
+            with open(container_path, "r", encoding="utf-8", errors="ignore") as f:
+                orig_txt = f.read()
+        except Exception:
+            continue
+
+        new_txt, removed_n, removed_ups = _strip_domain_from_nginx_content(orig_txt, dom, panel_port)
+        if removed_n <= 0:
+            continue
+
+        backup_path = f"{host_path}.bak-sos-{ts}"
+        _host_run(["/bin/cp", "-a", host_path, backup_path])
+        _host_run(["/usr/bin/tee", host_path], input_bytes=new_txt.encode("utf-8"))
+        modified_files.append((host_path, orig_txt, backup_path))
+        total_blocks += removed_n
+        total_upstreams.extend(removed_ups)
+
+    if not modified_files:
+        return False, f"No se encontró ningún bloque editable para '{dom}' en Nginx (o está protegido)."
+
+    t_code, t_out, t_err = _host_run(["/usr/sbin/nginx", "-t"])
+    if t_code != 0:
+        for host_path, orig_txt, _ in modified_files:
+            _host_run(["/usr/bin/tee", host_path], input_bytes=orig_txt.encode("utf-8"))
+        return False, f"Rollback automático aplicado porque 'nginx -t' falló: {(t_err or t_out)[-240:]}"
+
+    _host_run(["/bin/systemctl", "reload", "nginx"])
+    storage.resolve_open_incident(f"uptime:{dom}", "Bloque eliminado de Nginx desde el panel de control.")
+    storage.resolve_open_incident(f"ssl:{dom}", "Bloque eliminado de Nginx desde el panel de control.")
+    health_monitor.discover_monitored_targets(force_refresh=True)
+
+    up_note = f" y upstream(s) {', '.join(total_upstreams)}" if total_upstreams else ""
+    baks = ", ".join(b for _, _, b in modified_files)
+    return (
+        True,
+        f"Se eliminaron {total_blocks} bloque(s) de '{dom}'{up_note} en Nginx, validado con 'nginx -t' y recargado. Respaldo guardado en: {baks}",
+    )
 
 
 def execute_disk_cleanup() -> Tuple[bool, str]:

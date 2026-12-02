@@ -107,6 +107,8 @@ async def execute_fix_action(request: Request):
             ok, msg = remediation.execute_ignore_inactive_domain(domain=str(params.get("domain") or ""))
         elif action_id == "restore_domain":
             ok, msg = remediation.execute_restore_ignored_domain(domain=str(params.get("domain") or ""))
+        elif action_id == "nginx_remove_domain":
+            ok, msg = remediation.execute_nginx_remove_domain(domain=str(params.get("domain") or ""))
         elif action_id == "disk_cleanup":
             ok, msg = remediation.execute_disk_cleanup()
         elif action_id == "dns_assistant":
