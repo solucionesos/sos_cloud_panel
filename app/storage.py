@@ -825,6 +825,25 @@ def finish_backup_run(
         )
 
 
+def recover_interrupted_backup_runs(
+    reason: str = "Interrumpido por reinicio/actualización del panel",
+) -> int:
+    """Marca como 'failed' cualquier respaldo que haya quedado huérfano en 'running' tras un reinicio."""
+    now = int(time.time())
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE backup_runs
+            SET status = 'failed',
+                finished_at = CASE WHEN finished_at = 0 THEN ? ELSE finished_at END,
+                error = CASE WHEN error = '' THEN ? ELSE error END
+            WHERE status = 'running'
+            """,
+            (now, reason[:400]),
+        )
+        return cur.rowcount
+
+
 def list_backup_runs(limit: int = 80, db_filter: str = "") -> List[Dict[str, Any]]:
     safe_limit = max(1, min(int(limit), 300))
     with get_conn() as conn:

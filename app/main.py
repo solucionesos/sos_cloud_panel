@@ -31,6 +31,7 @@ import storage
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     storage.init_db()
+    storage.recover_interrupted_backup_runs()
     scheduler.start_scheduler()
     yield
     scheduler.stop_scheduler()
