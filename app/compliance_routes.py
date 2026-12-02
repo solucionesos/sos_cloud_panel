@@ -7,12 +7,15 @@ import time
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 import audit
 import compliance
 import filestore_scanner
+import health_monitor
 import rbac
 import security_auth
+import security_scanner
 import storage
 
 router = APIRouter()
@@ -58,6 +61,34 @@ def compliance_overview(request: Request):
             "last_scan": last_scan,
             "findings": findings,
         },
+    })
+
+
+@router.post("/api/compliance/rescan")
+async def rescan_compliance_now(request: Request):
+    """Ejecuta un re-escaneo completo (Uptime + SSL + Seguridad/DNS) y re-evalúa la matriz de cumplimiento en vivo."""
+    _require_auth(request)
+
+    def _run_full_eval():
+        health_monitor.run_uptime_checks(force_refresh=True)
+        health_monitor.run_ssl_checks()
+        sec_results = security_scanner.run_all_security_scans()
+        matrix = compliance.evaluate_compliance_matrix(client_id=None)
+        return len(sec_results), matrix
+
+    scanned_count, matrix = await run_in_threadpool(_run_full_eval)
+    audit.log_event(
+        request,
+        "compliance.rescan",
+        target="all_domains",
+        status="ok",
+        detail=f"Re-escaneo bajo demanda ({scanned_count} dominios) • Puntaje global={matrix['global_score_pct']}%",
+    )
+    return JSONResponse({
+        "ok": True,
+        "scanned_domains": scanned_count,
+        "matrix": matrix,
+        "message": f"Cumplimiento actualizado en vivo ({scanned_count} dominios • Puntaje global: {matrix['global_score_pct']}%).",
     })
 
 

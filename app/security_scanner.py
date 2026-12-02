@@ -71,6 +71,32 @@ def _http_fetch(url: str, method: str = "GET", body: bytes = None, headers: Dict
         return 0, {}, [], str(exc)
 
 
+def _resolve_txt_records(fqdn: str, keyword: str = "") -> List[str]:
+    """Consulta registros TXT usando el resolver del sistema y hace fallback a 8.8.8.8 / 1.1.1.1 para evitar caché negativa."""
+    kw = keyword.lower()
+    resolvers_cfg = [None, ["8.8.8.8"], ["1.1.1.1"]]
+    collected: List[str] = []
+    for ns_list in resolvers_cfg:
+        try:
+            res = dns.resolver.Resolver(configure=(ns_list is None))
+            if ns_list is not None:
+                res.nameservers = ns_list
+            res.lifetime = 3.5
+            res.timeout = 2.0
+            ans = res.resolve(fqdn, "TXT")
+            vals = [
+                "".join(s.decode("utf-8", errors="ignore") if isinstance(s, bytes) else str(s) for s in rdata.strings)
+                for rdata in ans
+            ]
+            if vals:
+                collected = vals
+                if not kw or any(kw in v.lower() for v in vals):
+                    return vals
+        except Exception:
+            continue
+    return collected
+
+
 def _check_dns_email_security(root_domain: str) -> Tuple[int, List[Dict[str, Any]]]:
     resolver = dns.resolver.Resolver()
     resolver.lifetime = 3.5
@@ -85,30 +111,30 @@ def _check_dns_email_security(root_domain: str) -> Tuple[int, List[Dict[str, Any
         ans = resolver.resolve(root_domain, "MX")
         has_mx = len(ans) > 0
     except Exception:
-        has_mx = False
+        try:
+            pub = dns.resolver.Resolver(configure=False)
+            pub.nameservers = ["8.8.8.8", "1.1.1.1"]
+            pub.lifetime = 3.5
+            has_mx = len(pub.resolve(root_domain, "MX")) > 0
+        except Exception:
+            has_mx = False
     if has_mx:
         pts += 2
 
     # SPF (4 pts)
-    spf_record = ""
-    try:
-        txt_ans = resolver.resolve(root_domain, "TXT")
-        for rdata in txt_ans:
-            txt_val = "".join(s.decode("utf-8", errors="ignore") if isinstance(s, bytes) else str(s) for s in rdata.strings)
-            if "v=spf1" in txt_val.lower():
-                spf_record = txt_val
-                break
-    except Exception:
-        pass
+    txt_root = _resolve_txt_records(root_domain, "v=spf1")
+    spf_records = [v for v in txt_root if "v=spf1" in v.lower()]
+    spf_record = spf_records[0] if spf_records else ""
 
     if spf_record:
         pts += 4
+        dup_warn = f" ⚠️ ({len(spf_records)} registros v=spf1 duplicados; unifique en uno solo)" if len(spf_records) > 1 else ""
         findings.append({
             "control": "SOS-DNS-SPF",
             "title": f"Registro SPF en {root_domain}",
             "status": "pass",
             "points": "4/4",
-            "detail": spf_record[:140],
+            "detail": (spf_record[:120] + dup_warn)[:180],
         })
     else:
         findings.append({
@@ -120,16 +146,8 @@ def _check_dns_email_security(root_domain: str) -> Tuple[int, List[Dict[str, Any
         })
 
     # DMARC (4 pts)
-    dmarc_record = ""
-    try:
-        dm_ans = resolver.resolve(f"_dmarc.{root_domain}", "TXT")
-        for rdata in dm_ans:
-            txt_val = "".join(s.decode("utf-8", errors="ignore") if isinstance(s, bytes) else str(s) for s in rdata.strings)
-            if "v=dmarc1" in txt_val.lower():
-                dmarc_record = txt_val
-                break
-    except Exception:
-        pass
+    txt_dmarc = _resolve_txt_records(f"_dmarc.{root_domain}", "v=dmarc1")
+    dmarc_record = next((v for v in txt_dmarc if "v=dmarc1" in v.lower()), "")
 
     if dmarc_record:
         pts += 4

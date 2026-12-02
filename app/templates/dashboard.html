@@ -807,7 +807,8 @@
                     <h2 class="section-title">Cumplimiento Normativo (Ley 1581 / ISO 27001 / OWASP) y Antivirus Filestore</h2>
                 </div>
                 <div class="toolbar-right">
-                    <button class="btn-sso" style="min-height:36px;" onclick="exportComplianceReport('html')">🖨️ Informe / Certificado PDF</button>
+                    <button class="btn-sso" style="min-height:36px;" onclick="runComplianceRescan(this)">🔍 Re-escanear y Evaluar</button>
+                    <button class="btn-secondary" style="min-height:36px;" onclick="exportComplianceReport('html')">🖨️ Informe / Certificado PDF</button>
                     <button class="btn-secondary" style="min-height:36px;" onclick="exportComplianceReport('json')">📥 Evidencia JSON</button>
                     <button class="btn-secondary" style="min-height:36px;padding:0.4rem 0.75rem;" onclick="fetchComplianceOverview()">🔄</button>
                 </div>
@@ -2821,6 +2822,26 @@
             const d = await res.json();
             alert(d.message || d.detail || 'Resultado');
             fetchComplianceOverview();
+        }
+
+        async function runComplianceRescan(btn) {
+            const orig = btn.innerText;
+            btn.disabled = true;
+            btn.innerText = '⏳ Escaneando dominios...';
+            try {
+                const res = await fetch('/api/compliance/rescan', { method: 'POST' });
+                const d = await res.json().catch(() => ({ ok: false, message: `Error HTTP ${res.status}` }));
+                if (!res.ok || !d.ok) {
+                    alert(d.message || d.detail || 'No se pudo completar el escaneo de cumplimiento.');
+                }
+                await fetchComplianceOverview();
+                if (typeof fetchHealthOverview === 'function') {
+                    fetchHealthOverview();
+                }
+            } finally {
+                btn.disabled = false;
+                btn.innerText = orig;
+            }
         }
 
         async function restoreFindingUI(findingId) {
