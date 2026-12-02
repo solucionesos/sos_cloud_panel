@@ -1239,3 +1239,153 @@ def execute_disk_cleanup() -> Tuple[bool, str]:
     health_monitor.run_host_threshold_checks()
     summary = " | ".join(x.splitlines()[-1] for x in (out1, out2, out3) if x.strip())
     return True, f"Limpieza completada ({summary or 'cachés depurados'})."
+
+
+# --- Auto-Actualización del Panel desde GitHub ---
+
+def _detect_panel_repo_dir() -> str:
+    """Detecta la ruta del repositorio del panel en el host a partir del propio contenedor."""
+    client = None
+    try:
+        client = docker.from_env()
+        candidates = [
+            os.environ.get("PANEL_CONTAINER_NAME", "sos_cloud_panel"),
+            os.environ.get("HOSTNAME", ""),
+        ]
+        me = None
+        for cname in candidates:
+            if not cname:
+                continue
+            try:
+                me = client.containers.get(cname)
+                break
+            except Exception:
+                continue
+        if me is not None:
+            labels = (me.attrs.get("Config") or {}).get("Labels") or {}
+            wdir = (labels.get("com.docker.compose.project.working_dir") or "").strip()
+            if wdir and os.path.isdir(os.path.join("/hostfs", wdir.lstrip("/"))):
+                return wdir
+            for mnt in (me.attrs.get("Mounts") or []):
+                if mnt.get("Destination") == "/app/data" and mnt.get("Source"):
+                    parent = os.path.dirname(str(mnt["Source"]).rstrip("/"))
+                    if parent and os.path.isdir(os.path.join("/hostfs", parent.lstrip("/"))):
+                        return parent
+    except Exception:
+        pass
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+    return ""
+
+
+def get_panel_update_status() -> Dict[str, Any]:
+    """Consulta GitHub (git fetch) y compara el commit actual del panel con origin/<rama>."""
+    repo_dir = _detect_panel_repo_dir()
+    if not repo_dir:
+        return {"ok": False, "message": "No se pudo detectar el directorio del repositorio del panel en el host."}
+
+    git_dir = os.path.join("/hostfs", repo_dir.lstrip("/"), ".git")
+    if not os.path.exists(git_dir):
+        return {"ok": False, "repo_dir": repo_dir, "message": f"El directorio '{repo_dir}' no es un repositorio Git."}
+
+    c_br, br_out, _ = _host_run(["/usr/bin/git", "-C", repo_dir, "rev-parse", "--abbrev-ref", "HEAD"], timeout=15)
+    branch = br_out.strip() if (c_br == 0 and br_out.strip() and br_out.strip() != "HEAD") else "main"
+
+    _, remote_url, _ = _host_run(["/usr/bin/git", "-C", repo_dir, "remote", "get-url", "origin"], timeout=15)
+    f_code, f_out, f_err = _host_run(["/usr/bin/git", "-C", repo_dir, "fetch", "origin", branch], timeout=45)
+    if f_code != 0:
+        return {
+            "ok": False,
+            "repo_dir": repo_dir,
+            "branch": branch,
+            "remote_url": remote_url.strip(),
+            "message": f"No se pudo consultar GitHub (git fetch): {(f_err or f_out)[-240:]}",
+        }
+
+    _, cur_info, _ = _host_run(["/usr/bin/git", "-C", repo_dir, "log", "-1", "--format=%h|%s|%ci", "HEAD"], timeout=15)
+    cur_parts = (cur_info.strip().split("|", 2) + ["", "", ""])[:3]
+
+    _, rem_info, _ = _host_run(["/usr/bin/git", "-C", repo_dir, "log", "-1", "--format=%h|%s|%ci", f"origin/{branch}"], timeout=15)
+    rem_parts = (rem_info.strip().split("|", 2) + ["", "", ""])[:3]
+
+    _, behind_raw, _ = _host_run(["/usr/bin/git", "-C", repo_dir, "rev-list", "--count", f"HEAD..origin/{branch}"], timeout=15)
+    behind_count = int(behind_raw.strip()) if behind_raw.strip().isdigit() else 0
+
+    pending_commits: List[str] = []
+    if behind_count > 0:
+        _, log_out, _ = _host_run(["/usr/bin/git", "-C", repo_dir, "log", "--oneline", "-n", "12", f"HEAD..origin/{branch}"], timeout=15)
+        pending_commits = [ln.strip() for ln in log_out.splitlines() if ln.strip()]
+
+    _, st_out, _ = _host_run(["/usr/bin/git", "-C", repo_dir, "status", "--porcelain"], timeout=15)
+    dirty_files = [ln.strip() for ln in st_out.splitlines() if ln.strip()]
+
+    return {
+        "ok": True,
+        "repo_dir": repo_dir,
+        "branch": branch,
+        "remote_url": remote_url.strip(),
+        "current_commit": cur_parts[0],
+        "current_subject": cur_parts[1],
+        "current_date": cur_parts[2],
+        "remote_commit": rem_parts[0],
+        "remote_subject": rem_parts[1],
+        "behind_count": behind_count,
+        "pending_commits": pending_commits,
+        "has_local_changes": bool(dirty_files),
+        "dirty_files": dirty_files[:10],
+    }
+
+
+def execute_panel_self_update(force_rebuild: bool = False) -> Dict[str, Any]:
+    """Actualiza el repositorio desde GitHub (git pull --ff-only) y relanza docker compose up -d --build desacoplado en el host."""
+    st = get_panel_update_status()
+    if not st.get("ok"):
+        return {"ok": False, "updating": False, "message": st.get("message", "No se pudo verificar el estado de Git.")}
+
+    repo_dir = st["repo_dir"]
+    branch = st["branch"]
+    behind = int(st.get("behind_count") or 0)
+    from_commit = st.get("current_commit", "")
+    to_commit = st.get("remote_commit", from_commit)
+
+    if behind == 0 and not force_rebuild:
+        return {
+            "ok": True,
+            "updating": False,
+            "from_commit": from_commit,
+            "to_commit": to_commit,
+            "message": f"El panel ya está actualizado en la última versión ({from_commit}).",
+        }
+
+    if behind > 0:
+        p_code, p_out, p_err = _host_run(["/usr/bin/git", "-C", repo_dir, "pull", "--ff-only", "origin", branch], timeout=60)
+        if p_code != 0:
+            return {
+                "ok": False,
+                "updating": False,
+                "message": f"Error en 'git pull --ff-only' (sin cambios aplicados al contenedor): {(p_err or p_out)[-280:]}",
+            }
+
+    # Lanzar la reconstrucción y reinicio desacoplada en PID 1 del host para que sobreviva al recrear este contenedor
+    safe_dir = repo_dir.replace("'", "'\"'\"'")
+    bg_cmd = (
+        f"nohup setsid /bin/sh -c "
+        f"'sleep 1; cd \"{safe_dir}\" && docker compose up -d --build > /tmp/sos_panel_update.log 2>&1' "
+        f">/dev/null 2>&1 < /dev/null &"
+    )
+    _host_run(["/bin/sh", "-c", bg_cmd], timeout=15)
+
+    return {
+        "ok": True,
+        "updating": True,
+        "from_commit": from_commit,
+        "to_commit": to_commit,
+        "message": (
+            f"Actualización iniciada ({from_commit} → {to_commit}). "
+            f"Reconstruyendo y reiniciando el contenedor del panel en segundo plano (~15–25 s)..."
+        ),
+    }

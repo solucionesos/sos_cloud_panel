@@ -127,6 +127,7 @@
         <div class="top-actions">
             <span class="stat-pill">🗄️ {{ total_dbs }} Bases</span>
             <span class="stat-pill">🐳 {{ running_containers }}/{{ total_containers }} Contenedores</span>
+            <button type="button" class="stat-pill" style="cursor:pointer;border:1px solid rgba(255,255,255,0.28);font-family:inherit;" onclick="openPanelUpdateModal()" title="Verificar y actualizar el panel desde GitHub">⬆️ Actualizar Panel</button>
             <a href="/logout" class="btn-logout">Cerrar Sesión</a>
         </div>
     </header>
@@ -2822,6 +2823,123 @@
             const d = await res.json();
             alert(d.message || d.detail || 'Resultado');
             fetchComplianceOverview();
+        }
+
+        async function openPanelUpdateModal() {
+            const titleEl = document.getElementById('fixModalTitle');
+            const body = document.getElementById('fixModalBody');
+            titleEl.innerText = '⬆️ Actualizar Panel desde GitHub';
+            body.innerHTML = '<div style="padding:1rem;color:var(--sos-muted);">Consultando última versión en GitHub...</div>';
+            document.getElementById('fixModal').classList.add('active');
+            try {
+                const res = await fetch('/api/panel/update-status');
+                const d = await res.json().catch(() => ({ ok: false, message: `Error HTTP ${res.status}` }));
+                if (!res.ok || !d.ok) {
+                    body.innerHTML = `
+                        <div style="background:#fde8e8;color:#9b1c1c;padding:0.85rem;border-radius:9px;font-size:0.82rem;">
+                            ${escHtml(d.message || d.detail || 'No se pudo consultar el repositorio GitHub.')}
+                        </div>
+                        <div style="display:flex;justify-content:flex-end;">
+                            <button type="button" class="btn-secondary" onclick="closeFixModal()">Cerrar</button>
+                        </div>`;
+                    return;
+                }
+                const hasUpdates = (d.behind_count || 0) > 0;
+                const statusBanner = hasUpdates
+                    ? `<div style="background:#fff7ed;border:1px solid #fdba74;color:#9a3412;padding:0.8rem 0.95rem;border-radius:9px;font-size:0.82rem;">
+                           <strong>🔔 ${d.behind_count} actualización(es) disponible(s) en <code>origin/${escHtml(d.branch)}</code></strong>
+                           <div style="margin-top:0.45rem;font-family:monospace;font-size:0.75rem;max-height:150px;overflow-y:auto;background:#fff;padding:0.5rem 0.65rem;border-radius:6px;border:1px solid #fed7aa;">
+                               ${(d.pending_commits || []).map(c => `<div>• ${escHtml(c)}</div>`).join('')}
+                           </div>
+                       </div>`
+                    : `<div style="background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:0.8rem 0.95rem;border-radius:9px;font-size:0.82rem;">
+                           <strong>✅ El panel ya está al día</strong> con la última versión de <code>origin/${escHtml(d.branch)}</code>.
+                       </div>`;
+                const dirtyWarn = d.has_local_changes
+                    ? `<div style="background:#fef2f2;border:1px solid #fca5a5;color:#991b1b;padding:0.65rem 0.85rem;border-radius:8px;font-size:0.78rem;">
+                           ⚠️ Se detectaron archivos locales modificados en el servidor (${escHtml((d.dirty_files || []).join(', '))}). Si hay conflicto con GitHub, <code>git pull --ff-only</code> abortará de forma segura.
+                       </div>`
+                    : '';
+
+                body.innerHTML = `
+                    <div style="background:#f9fafb;border:1px solid var(--border-color);border-radius:9px;padding:0.8rem 0.95rem;font-size:0.8rem;display:grid;gap:0.35rem;">
+                        <div><strong>Repositorio:</strong> <code>${escHtml(d.remote_url || '--')}</code> (rama <code>${escHtml(d.branch)}</code>)</div>
+                        <div><strong>Versión instalada:</strong> <code>${escHtml(d.current_commit)}</code> — ${escHtml(d.current_subject || '')}</div>
+                        <div><strong>Última en GitHub:</strong> <code>${escHtml(d.remote_commit)}</code> — ${escHtml(d.remote_subject || '')}</div>
+                    </div>
+                    ${statusBanner}
+                    ${dirtyWarn}
+                    <div style="background:#faf7f4;border:1px solid var(--border-color);border-radius:9px;padding:0.75rem 0.9rem;">
+                        <label style="font-size:0.78rem;font-weight:700;display:block;margin-bottom:0.35rem;">Clave Maestra del Panel (requerida para actualizar):</label>
+                        <input id="panelUpdatePass" type="password" class="search-input" style="width:100%;" placeholder="Ingrese clave maestra">
+                    </div>
+                    <div id="panelUpdateFeedback" style="display:none;padding:0.75rem 0.9rem;border-radius:9px;font-size:0.81rem;line-height:1.45;"></div>
+                    <div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0.55rem;">
+                        <button type="button" class="btn-secondary" onclick="closeFixModal()">Cerrar</button>
+                        ${hasUpdates
+                            ? `<button type="button" class="btn-sso" onclick="executePanelUpdateUI(false, this)">⬆️ Descargar y Actualizar Ahora</button>`
+                            : `<button type="button" class="btn-secondary" onclick="executePanelUpdateUI(true, this)">🔄 Forzar Reconstrucción</button>`}
+                    </div>`;
+                setTimeout(() => document.getElementById('panelUpdatePass')?.focus(), 50);
+            } catch (e) {
+                body.innerHTML = `<div style="color:#9b1c1c;">Error consultando estado: ${escHtml(String(e))}</div>`;
+            }
+        }
+
+        async function executePanelUpdateUI(forceRebuild, btn) {
+            const pwEl = document.getElementById('panelUpdatePass');
+            const pw = pwEl ? pwEl.value : '';
+            const fb = document.getElementById('panelUpdateFeedback');
+            if (!pw) {
+                alert('Ingrese la Clave Maestra del panel.');
+                pwEl?.focus();
+                return;
+            }
+            const orig = btn.innerText;
+            btn.disabled = true;
+            btn.innerText = '⏳ Actualizando desde GitHub...';
+            fb.style.display = 'none';
+            try {
+                const res = await fetch('/api/panel/update', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ admin_password: pw, force_rebuild: !!forceRebuild }),
+                });
+                const d = await res.json().catch(() => ({ ok: false, message: `Error HTTP ${res.status}` }));
+                fb.style.display = 'block';
+                fb.style.background = (res.ok && d.ok) ? '#ecfdf5' : '#fde8e8';
+                fb.style.color = (res.ok && d.ok) ? '#065f46' : '#9b1c1c';
+                fb.innerText = d.message || d.detail || 'Operación finalizada.';
+
+                if (res.ok && d.ok && d.updating) {
+                    btn.innerText = '🔄 Reiniciando panel...';
+                    let attempts = 0;
+                    const poll = setInterval(async () => {
+                        attempts += 1;
+                        if (attempts < 3) return;
+                        try {
+                            const r = await fetch('/api/panel/update-status', { cache: 'no-store' });
+                            if (r.ok) {
+                                clearInterval(poll);
+                                fb.innerText = '✅ ¡Panel actualizado y en línea! Recargando interfaz...';
+                                setTimeout(() => window.location.reload(), 900);
+                            }
+                        } catch (_) {}
+                        if (attempts >= 30) {
+                            clearInterval(poll);
+                            fb.innerText = 'La actualización tardó más de lo esperado; recargue la página manualmente en unos segundos.';
+                            btn.disabled = false;
+                            btn.innerText = orig;
+                        }
+                    }, 2000);
+                    return;
+                }
+            } finally {
+                if (btn.innerText !== '🔄 Reiniciando panel...') {
+                    btn.disabled = false;
+                    btn.innerText = orig;
+                }
+            }
         }
 
         async function runComplianceRescan(btn) {

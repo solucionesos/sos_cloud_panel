@@ -45,6 +45,31 @@ def list_ignored_domains(request: Request):
     return JSONResponse({"ok": True, "ignored_domains": health_monitor.get_ignored_domains()})
 
 
+@router.get("/api/panel/update-status")
+async def panel_update_status(request: Request):
+    _require_auth(request)
+    res = await run_in_threadpool(remediation.get_panel_update_status)
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+@router.post("/api/panel/update")
+async def panel_self_update(request: Request):
+    _require_auth(request)
+    data = await request.json()
+    _verify_master_key(request, data.get("admin_password", ""), "panel.self_update")
+    force_rebuild = bool(data.get("force_rebuild"))
+
+    res = await run_in_threadpool(remediation.execute_panel_self_update, force_rebuild=force_rebuild)
+    audit.log_event(
+        request,
+        "panel.self_update",
+        target=f"{res.get('from_commit', '')}->{res.get('to_commit', '')}".strip("->") or "github",
+        status="ok" if res.get("ok") else "error",
+        detail=res.get("message", ""),
+    )
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
 @router.post("/api/remediation/execute")
 async def execute_fix_action(request: Request):
     _require_auth(request)
