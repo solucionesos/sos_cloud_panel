@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 import audit
 import health_monitor
@@ -129,16 +130,16 @@ async def trigger_security_scan(request: Request):
         body = {}
     domain = str((body or {}).get("domain") or "").strip().lower()
 
-    targets = health_monitor.discover_monitored_targets()
+    targets = await run_in_threadpool(health_monitor.discover_monitored_targets)
     if domain:
         matched = next((t for t in targets if t["domain"] == domain), None)
         if not matched:
             return JSONResponse({"ok": False, "message": f"Dominio '{domain}' no encontrado."}, status_code=404)
-        res = security_scanner.scan_single_target(matched)
+        res = await run_in_threadpool(security_scanner.scan_single_target, matched)
         audit.log_event(request, "security.scan", target=domain, status="ok", detail=f"Puntaje {res['score']}/100 ({res['grade']})")
         return JSONResponse({"ok": True, "scanned": 1, "result": res, "message": f"Diagnóstico de {domain}: {res['score']}/100 ({res['grade']})"})
 
-    results = security_scanner.run_all_security_scans()
+    results = await run_in_threadpool(security_scanner.run_all_security_scans)
     avg = int(round(sum(r["score"] for r in results) / len(results))) if results else 0
     audit.log_event(request, "security.scan_all", target="all_domains", status="ok", detail=f"{len(results)} dominios • Promedio {avg}/100")
     return JSONResponse({"ok": True, "scanned": len(results), "message": f"Escaneo finalizado en {len(results)} dominios (Promedio: {avg}/100)."})

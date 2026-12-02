@@ -4,6 +4,7 @@ import os
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 import audit
 import health_monitor
@@ -57,41 +58,48 @@ async def execute_fix_action(request: Request):
 
     try:
         if action_id == "nginx_hardening":
-            ok, msg = remediation.execute_nginx_hardening(
+            ok, msg = await run_in_threadpool(
+                remediation.execute_nginx_hardening,
                 domain=str(params.get("domain") or ""),
                 also_odoo_proxy=bool(params.get("also_odoo_proxy")),
             )
         elif action_id == "odoo_disable_list_db":
-            ok, msg = remediation.execute_odoo_disable_list_db(
+            ok, msg = await run_in_threadpool(
+                remediation.execute_odoo_disable_list_db,
                 container_name=str(params.get("container_name") or ""),
                 domain=str(params.get("domain") or ""),
             )
         elif action_id == "ssl_renew_cert":
-            ok, msg = remediation.execute_ssl_renew_cert(
+            ok, msg = await run_in_threadpool(
+                remediation.execute_ssl_renew_cert,
                 cert_name=str(params.get("cert_name") or ""),
                 domain=str(params.get("domain") or ""),
             )
         elif action_id == "ssl_issue_http01":
-            ok, msg = remediation.execute_ssl_issue_http01(
+            ok, msg = await run_in_threadpool(
+                remediation.execute_ssl_issue_http01,
                 domain=str(params.get("domain") or ""),
                 domains=params.get("domains") if isinstance(params.get("domains"), list) else None,
             )
         elif action_id == "ssl_unify_san":
-            ok, msg = remediation.execute_ssl_unify_san(
+            ok, msg = await run_in_threadpool(
+                remediation.execute_ssl_unify_san,
                 domain=str(params.get("domain") or ""),
                 domains=params.get("domains") if isinstance(params.get("domains"), list) else None,
             )
         elif action_id == "https_redirect":
-            ok, msg = remediation.execute_https_redirect(domain=str(params.get("domain") or ""))
+            ok, msg = await run_in_threadpool(remediation.execute_https_redirect, domain=str(params.get("domain") or ""))
         elif action_id == "ssl_wildcard_start":
-            res = remediation.start_wildcard_dns_challenge(
+            res = await run_in_threadpool(
+                remediation.start_wildcard_dns_challenge,
                 base_domain=str(params.get("base_domain") or ""),
                 cert_name=str(params.get("cert_name") or ""),
             )
             audit.log_event(request, "fix.ssl_wildcard_start", target=str(params.get("base_domain") or ""), status="ok" if res.get("ok") else "error", detail=res.get("message", ""))
             return JSONResponse(res, status_code=200 if res.get("ok") else 400)
         elif action_id == "ssl_wildcard_complete":
-            res = remediation.complete_wildcard_dns_challenge(
+            res = await run_in_threadpool(
+                remediation.complete_wildcard_dns_challenge,
                 base_domain=str(params.get("base_domain") or ""),
                 force=bool(params.get("force")),
             )
@@ -99,18 +107,19 @@ async def execute_fix_action(request: Request):
                 audit.log_event(request, "fix.ssl_wildcard_complete", target=str(params.get("base_domain") or ""), status="ok", detail=res.get("message", ""))
             return JSONResponse(res, status_code=200 if (res.get("ok") or res.get("needs_wait")) else 400)
         elif action_id == "uptime_restart_container":
-            ok, msg = remediation.execute_uptime_restart_container(
+            ok, msg = await run_in_threadpool(
+                remediation.execute_uptime_restart_container,
                 container_name=str(params.get("container_name") or ""),
                 domain=str(params.get("domain") or ""),
             )
         elif action_id == "ignore_domain":
-            ok, msg = remediation.execute_ignore_inactive_domain(domain=str(params.get("domain") or ""))
+            ok, msg = await run_in_threadpool(remediation.execute_ignore_inactive_domain, domain=str(params.get("domain") or ""))
         elif action_id == "restore_domain":
-            ok, msg = remediation.execute_restore_ignored_domain(domain=str(params.get("domain") or ""))
+            ok, msg = await run_in_threadpool(remediation.execute_restore_ignored_domain, domain=str(params.get("domain") or ""))
         elif action_id == "nginx_remove_domain":
-            ok, msg = remediation.execute_nginx_remove_domain(domain=str(params.get("domain") or ""))
+            ok, msg = await run_in_threadpool(remediation.execute_nginx_remove_domain, domain=str(params.get("domain") or ""))
         elif action_id == "disk_cleanup":
-            ok, msg = remediation.execute_disk_cleanup()
+            ok, msg = await run_in_threadpool(remediation.execute_disk_cleanup)
         elif action_id == "dns_assistant":
             root_dom = str(params.get("root_domain") or "")
             srv_ip = str(params.get("server_ip") or "")
