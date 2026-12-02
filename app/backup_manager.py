@@ -459,21 +459,49 @@ def _upload_rclone(policy: Dict[str, Any], db_name: str, final_file: str, manife
     remote_target = f"{remote}{base_path}/{server_slug}/{db_name}"
 
     cmd_base = _resolve_rclone_cmd_base()
+    # Flags anti-429 para Google Drive / remotos con límite de tasa:
+    # menos llamadas por archivo (chunk 32M), pacing suave y reintentos con espera.
+    copy_flags = [
+        "--transfers", "1",
+        "--tpslimit", "2",
+        "--tpslimit-burst", "2",
+        "--drive-chunk-size", "32M",
+        "--drive-pacer-min-sleep", "200ms",
+        "--retries", "6",
+        "--low-level-retries", "10",
+        "--retries-sleep", "15s",
+    ]
     for fpath in (final_file, manifest_file):
-        res = subprocess.run(
-            cmd_base + ["copy", fpath, remote_target],
-            capture_output=True,
-            text=True,
-            timeout=3600,
-            check=False,
-        )
-        if res.returncode != 0:
-            raise RuntimeError(f"rclone error: {(res.stderr or res.stdout or '').strip()[:220]}")
+        last_err = ""
+        for attempt in range(1, 4):
+            res = subprocess.run(
+                cmd_base + ["copy", fpath, remote_target] + copy_flags,
+                capture_output=True,
+                text=True,
+                timeout=3600,
+                check=False,
+            )
+            if res.returncode == 0:
+                last_err = ""
+                break
+            last_err = (res.stderr or res.stdout or "").strip()
+            is_rate_limit = any(k in last_err.lower() for k in ("429", "ratelimit", "too many requests", "sorry..."))
+            if is_rate_limit and attempt < 3:
+                wait_s = 30 * attempt
+                _logger.warning(
+                    "rclone 429/rate-limit subiendo %s (intento %d/3); reintentando en %ds...",
+                    os.path.basename(fpath), attempt, wait_s,
+                )
+                time.sleep(wait_s)
+                continue
+            break
+        if last_err:
+            raise RuntimeError(f"rclone error: {last_err[:220]}")
 
     ret_days = int(policy.get("rclone_retention_days") or 0)
     if ret_days > 0:
         subprocess.run(
-            cmd_base + ["delete", remote_target, "--min-age", f"{ret_days}d"],
+            cmd_base + ["delete", remote_target, "--min-age", f"{ret_days}d", "--tpslimit", "2"],
             capture_output=True,
             text=True,
             timeout=120,
