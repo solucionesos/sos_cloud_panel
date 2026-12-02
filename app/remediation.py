@@ -1370,14 +1370,32 @@ def execute_panel_self_update(force_rebuild: bool = False) -> Dict[str, Any]:
                 "message": f"Error en 'git pull --ff-only' (sin cambios aplicados al contenedor): {(p_err or p_out)[-280:]}",
             }
 
-    # Lanzar la reconstrucción y reinicio desacoplada en PID 1 del host para que sobreviva al recrear este contenedor
+    # Lanzar la reconstrucción y reinicio mediante systemd-run en un cgroup propio del host (fuera del cgroup
+    # de este contenedor), para que Docker no mate 'docker compose' al detener/recrear sos_cloud_panel.
     safe_dir = repo_dir.replace("'", "'\"'\"'")
-    bg_cmd = (
-        f"nohup setsid /bin/sh -c "
-        f"'sleep 1; cd \"{safe_dir}\" && docker compose up -d --build > /tmp/sos_panel_update.log 2>&1' "
-        f">/dev/null 2>&1 < /dev/null &"
+    unit_name = f"sos-panel-self-update-{int(time.time())}"
+    update_script = (
+        f"sleep 1; cd '{safe_dir}' && "
+        f"docker compose up -d --build --force-recreate > /tmp/sos_panel_update.log 2>&1"
     )
-    _host_run(["/bin/sh", "-c", bg_cmd], timeout=15)
+    sr_code, sr_out, sr_err = _host_run(
+        [
+            "/usr/bin/systemd-run",
+            f"--unit={unit_name}",
+            "--collect",
+            "--description=SOS Cloud Panel Self-Update",
+            "/bin/sh",
+            "-c",
+            update_script,
+        ],
+        timeout=20,
+    )
+    if sr_code != 0:
+        return {
+            "ok": False,
+            "updating": False,
+            "message": f"No se pudo programar la reconstrucción con systemd-run: {(sr_err or sr_out)[-240:]}",
+        }
 
     return {
         "ok": True,
