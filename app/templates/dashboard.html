@@ -397,9 +397,9 @@
             <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(420px, 1fr));gap:1.1rem;margin-bottom:1.4rem;">
                 <div class="proc-panel">
                     <div class="proc-toolbar">
-                        <strong style="color:var(--sos-secondary);font-size:0.92rem;">💻 Sesiones Administrativas Activas</strong>
+                        <strong style="color:var(--sos-secondary);font-size:0.92rem;">💻 Sesiones Administrativas Activas (Panel Web)</strong>
                     </div>
-                    <div class="table-scroll" style="max-height:270px;">
+                    <div class="table-scroll" style="max-height:190px;">
                         <table class="proc-table">
                             <thead>
                                 <tr>
@@ -411,6 +411,25 @@
                             </thead>
                             <tbody id="sessionsTbody">
                                 <tr><td colspan="4" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Cargando sesiones...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="proc-toolbar" style="border-top:1px solid var(--border-color);">
+                        <strong style="color:var(--sos-secondary);font-size:0.9rem;">🖥️ Sesiones SSH Activas en el Servidor</strong>
+                        <span class="pill" id="sshCountPill">0 SSH</span>
+                    </div>
+                    <div class="table-scroll" style="max-height:190px;">
+                        <table class="proc-table">
+                            <thead>
+                                <tr>
+                                    <th>Usuario / TTY</th>
+                                    <th>IP Origen</th>
+                                    <th>Inicio / PID</th>
+                                    <th>Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sshSessionsTbody">
+                                <tr><td colspan="4" style="text-align:center;padding:1rem;color:var(--sos-muted);">Cargando sesiones SSH...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -1628,6 +1647,32 @@
                         </tr>`).join('');
                 }
 
+                const sshSessions = d.ssh_sessions || [];
+                const sshPill = document.getElementById('sshCountPill');
+                if (sshPill) {
+                    sshPill.innerText = `${sshSessions.length} SSH`;
+                    sshPill.className = sshSessions.length > 0 ? 'pill pill-running' : 'pill';
+                }
+                const sshTbody = document.getElementById('sshSessionsTbody');
+                if (sshTbody) {
+                    if (!sshSessions.length) {
+                        sshTbody.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:1rem;color:var(--sos-muted);">Sin sesiones SSH activas.</td></tr>';
+                    } else {
+                        sshTbody.innerHTML = sshSessions.map(s => `
+                            <tr>
+                                <td>
+                                    <strong>${escHtml(s.user)}</strong>
+                                    <span class="pill" style="margin-left:4px;font-size:0.68rem;">${escHtml(s.tty)}</span>
+                                </td>
+                                <td><code>${escHtml(s.ip)}</code></td>
+                                <td style="font-size:0.74rem;">${escHtml(s.started_at)}<div style="color:var(--sos-muted);">PID ${s.pid}</div></td>
+                                <td>
+                                    <button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.6rem;font-size:0.74rem;color:#b91c1c;border-color:#fca5a5;background:#fef2f2;" onclick="killSshSession(${s.pid}, '${escHtml(s.user)}', '${escHtml(s.tty)}', '${escHtml(s.ip)}')">Tumbar</button>
+                                </td>
+                            </tr>`).join('');
+                    }
+                }
+
                 const sum = d.audit_summary || {};
                 document.getElementById('auditTotal24h').innerText = `${sum.events_24h ?? 0} eventos`;
                 document.getElementById('auditSub24h').innerText = `Accesos SSO 24h: ${sum.sso_24h ?? 0} • Fallidos/Denegados: ${sum.failed_24h ?? 0}`;
@@ -1689,6 +1734,21 @@
             const q = document.getElementById('auditSearchInput').value.trim();
             const st = document.getElementById('auditStatusFilter').value;
             window.open(`/api/security/audit-logs?export=csv&q=${encodeURIComponent(q)}&status=${encodeURIComponent(st)}`, '_blank');
+        }
+
+        async function killSshSession(pid, user, tty, ip) {
+            if (!confirm(`¿Terminar inmediatamente la sesión SSH de ${user}@${tty} (IP ${ip} • PID ${pid})?`)) return;
+            const res = await fetch('/api/security/ssh-sessions/kill', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({pid})
+            });
+            const d = await res.json().catch(() => ({ok: false, message: `Error HTTP ${res.status}`}));
+            if (!res.ok || !d.ok) {
+                alert(d.message || d.detail || 'No se pudo terminar la sesión SSH.');
+            }
+            fetchSecurityOverview();
+            fetchAuditLogs();
         }
 
         async function revokeSession(sessionId) {

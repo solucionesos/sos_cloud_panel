@@ -6,9 +6,11 @@ import io
 import ipaddress
 import json
 import os
+import re
 import secrets
+import subprocess
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pyotp
 import qrcode
@@ -376,6 +378,130 @@ def _summarize_ua(ua: str) -> str:
     return f"{browser} • {os_name}" if os_name else u[:55]
 
 
+def _host_exec(cmd: List[str], timeout: int = 10) -> Tuple[int, str, str]:
+    full = ["nsenter", "-t", "1", "-m", "-u", "-n", "-i", "--"] + cmd
+    try:
+        res = subprocess.run(full, capture_output=True, timeout=timeout, check=False)
+        return (
+            res.returncode,
+            (res.stdout or b"").decode("utf-8", errors="replace").strip(),
+            (res.stderr or b"").decode("utf-8", errors="replace").strip(),
+        )
+    except Exception as exc:
+        return 1, "", str(exc)
+
+
+def list_active_ssh_sessions() -> List[Dict[str, Any]]:
+    """Lista las sesiones SSH autenticadas activas en el servidor (PTY y no-PTY/SFTP) con su IP y PID."""
+    who_by_tty: Dict[str, Dict[str, str]] = {}
+    rc_w, out_w, _ = _host_exec(["/usr/bin/who", "-u"])
+    if rc_w == 0 and out_w:
+        for ln in out_w.splitlines():
+            parts = ln.split()
+            if len(parts) < 5:
+                continue
+            tty = parts[1].strip()
+            ip_m = re.search(r"\(([^)]+)\)", ln)
+            ip_val = ip_m.group(1).strip() if ip_m else ""
+            # Formato típico: ubuntu pts/0 2026-12-02 15:10 . 12345 (181.x.x.x)
+            idle = parts[4] if len(parts) >= 6 else ""
+            who_by_tty[tty] = {"ip": ip_val, "idle": idle}
+
+    ss_ip_by_pid: Dict[int, str] = {}
+    rc_ss, out_ss, _ = _host_exec(["/usr/sbin/ss", "-tnp", "sport", "=", ":22"])
+    if rc_ss != 0:
+        rc_ss, out_ss, _ = _host_exec(["/bin/ss", "-tnp", "sport", "=", ":22"])
+    if rc_ss == 0 and out_ss:
+        for ln in out_ss.splitlines():
+            if "ESTAB" not in ln:
+                continue
+            cols = ln.split()
+            if len(cols) < 5:
+                continue
+            peer = cols[4]
+            peer_ip = peer.rsplit(":", 1)[0].strip("[]")
+            if peer_ip.startswith("::ffff:"):
+                peer_ip = peer_ip[7:]
+            for pm in re.findall(r"pid=(\d+)", ln):
+                ss_ip_by_pid[int(pm)] = peer_ip
+
+    rc_ps, out_ps, _ = _host_exec(["/bin/ps", "-eo", "pid=,ppid=,user=,lstart=,args="])
+    if rc_ps != 0 or not out_ps:
+        return []
+
+    priv_parents: Dict[int, str] = {}
+    sessions: List[Dict[str, Any]] = []
+    # ps lstart tiene 5 tokens: Day Mon DD HH:MM:SS YYYY
+    line_re = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+\s+\S+\s+\d+\s+\d+:\d+:\d+\s+\d{4})\s+(.*)$")
+    raw_rows = []
+    for ln in out_ps.splitlines():
+        m = line_re.match(ln)
+        if not m:
+            continue
+        pid = int(m.group(1))
+        ppid = int(m.group(2))
+        user = m.group(3)
+        lstart = m.group(4)
+        args = m.group(5).strip()
+        raw_rows.append((pid, ppid, user, lstart, args))
+        if args.startswith("sshd:") and "[priv]" in args:
+            priv_parents[pid] = args
+
+    for pid, ppid, user, lstart, args in raw_rows:
+        # Solo sesiones autenticadas reales: "sshd: usuario@pts/0", "sshd: usuario@notty", "sshd: usuario@internal-sftp"
+        if not args.startswith("sshd:"):
+            continue
+        if "/usr/sbin/sshd" in args or " -D" in args or "[priv]" in args or "[net]" in args or "[accepted]" in args:
+            continue
+        m_sess = re.match(r"^sshd:\s+([^@\s]+)@(\S+)", args)
+        if not m_sess:
+            continue
+        ssh_user = m_sess.group(1)
+        tty = m_sess.group(2)
+        who_info = who_by_tty.get(tty) or {}
+        ip_val = ss_ip_by_pid.get(ppid) or ss_ip_by_pid.get(pid) or who_info.get("ip") or "desconocida"
+        sessions.append({
+            "pid": pid,
+            "ppid": ppid if ppid in priv_parents else 0,
+            "user": ssh_user,
+            "tty": tty,
+            "ip": ip_val,
+            "started_at": lstart,
+            "idle": who_info.get("idle", ""),
+            "label": f"{ssh_user}@{tty}",
+        })
+
+    return sorted(sessions, key=lambda x: x["pid"], reverse=True)
+
+
+def kill_ssh_session(pid: int) -> Tuple[bool, str, Dict[str, Any]]:
+    """Termina de forma segura una sesión SSH autenticada por PID sin afectar al demonio sshd principal."""
+    if not isinstance(pid, int) or pid <= 1:
+        return False, "PID inválido.", {}
+
+    active = list_active_ssh_sessions()
+    target = next((s for s in active if s["pid"] == pid), None)
+    if not target:
+        return False, f"No se encontró una sesión SSH activa con PID {pid} (o ya fue cerrada).", {}
+
+    pids_to_kill = [str(target["pid"])]
+    if target.get("ppid") and target["ppid"] > 1:
+        pids_to_kill.append(str(target["ppid"]))
+
+    _host_exec(["/bin/kill", "-TERM"] + pids_to_kill)
+    time.sleep(0.4)
+    # Si sigue vivo el proceso de sesión, forzar SIGKILL
+    rc_alive, _, _ = _host_exec(["/bin/kill", "-0", str(target["pid"])])
+    if rc_alive == 0:
+        _host_exec(["/bin/kill", "-KILL"] + pids_to_kill)
+
+    return (
+        True,
+        f"Sesión SSH '{target['user']}@{target['tty']}' (IP {target['ip']} • PID {target['pid']}) terminada.",
+        target,
+    )
+
+
 # --- Endpoints API ---
 
 @router.get("/api/security/overview")
@@ -405,6 +531,7 @@ def security_overview(request: Request):
 
     summary_24h = storage.count_audit_summary_24h()
     trusted = storage.list_trusted_ips()
+    ssh_sessions = list_active_ssh_sessions()
 
     return JSONResponse({
         "ok": True,
@@ -412,6 +539,7 @@ def security_overview(request: Request):
         "totp_enabled": totp_on,
         "backup_codes_remaining": backup_remaining if totp_on else 0,
         "active_sessions": sessions_out,
+        "ssh_sessions": ssh_sessions,
         "trusted_ips": trusted,
         "audit_summary": summary_24h,
         "scheduler": scheduler.get_scheduler_status(),
@@ -544,6 +672,26 @@ def revoke_other_sessions_endpoint(request: Request):
     count = storage.revoke_other_sessions(current_sid)
     audit.log_event(request, "security.sessions_revoked_others", target="sessions", status="ok", detail=f"{count} sesiones cerradas")
     return JSONResponse({"ok": True, "revoked_count": count, "message": f"Se cerraron {count} sesiones adicionales."})
+
+
+@router.post("/api/security/ssh-sessions/kill")
+async def kill_ssh_session_endpoint(request: Request):
+    _require_auth(request)
+    data = await request.json()
+    try:
+        pid = int(data.get("pid") or 0)
+    except Exception:
+        pid = 0
+    ok, msg, info = kill_ssh_session(pid)
+    target_str = f"{info.get('user', 'ssh')}@{info.get('tty', '?')}" if info else f"pid:{pid}"
+    audit.log_event(
+        request,
+        "security.ssh_session_killed",
+        target=target_str,
+        status="ok" if ok else "failed",
+        detail=f"PID={pid} • IP={info.get('ip', '--')} • {msg}" if info else msg,
+    )
+    return JSONResponse({"ok": ok, "message": msg}, status_code=200 if ok else 400)
 
 
 @router.post("/api/security/trusted-ips")
