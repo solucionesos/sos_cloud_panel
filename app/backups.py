@@ -164,6 +164,22 @@ def _build_odoo_manifest(db_name: str, inst: Optional[Dict[str, Any]] = None) ->
     }
 
 
+def _write_filestore_to_zip(zf: zipfile.ZipFile, filestore_dir: Optional[str]) -> None:
+    """Agrega archivos regulares del filestore al ZIP omitiendo symlinks rotos o archivos eliminados en vuelo."""
+    if not filestore_dir or not os.path.isdir(filestore_dir):
+        return
+    for root, _dirs, files in os.walk(filestore_dir):
+        for fname in files:
+            full_path = os.path.join(root, fname)
+            if os.path.islink(full_path) or not os.path.isfile(full_path):
+                continue
+            rel_path = os.path.relpath(full_path, filestore_dir).replace("\\", "/")
+            try:
+                zf.write(full_path, f"filestore/{rel_path}")
+            except (FileNotFoundError, PermissionError, OSError):
+                continue
+
+
 def _run_pg_dump_to_file(
     client: docker.DockerClient,
     pg_container,
@@ -230,12 +246,7 @@ def download_database_backup(request: Request, db_name: str, fmt: str = "zip", p
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
             zf.write(dump_sql_path, "dump.sql")
             zf.writestr("manifest.json", json.dumps(manifest, indent=4, ensure_ascii=False))
-            if filestore_dir and os.path.isdir(filestore_dir):
-                for root, _dirs, files in os.walk(filestore_dir):
-                    for fname in files:
-                        full_path = os.path.join(root, fname)
-                        rel_path = os.path.relpath(full_path, filestore_dir).replace("\\", "/")
-                        zf.write(full_path, f"filestore/{rel_path}")
+            _write_filestore_to_zip(zf, filestore_dir)
         try:
             os.remove(dump_sql_path)
         except OSError:

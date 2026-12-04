@@ -644,12 +644,7 @@ def execute_single_backup(
             with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
                 zf.write(dump_sql_path, "dump.sql")
                 zf.writestr("manifest.json", json.dumps(manifest_odoo, indent=4, ensure_ascii=False))
-                if filestore_dir and os.path.isdir(filestore_dir):
-                    for root, _dirs, files in os.walk(filestore_dir):
-                        for fname in files:
-                            full_p = os.path.join(root, fname)
-                            rel_p = os.path.relpath(full_p, filestore_dir).replace("\\", "/")
-                            zf.write(full_p, f"filestore/{rel_p}")
+                legacy_backups._write_filestore_to_zip(zf, filestore_dir)
             try:
                 os.remove(dump_sql_path)
             except OSError:
