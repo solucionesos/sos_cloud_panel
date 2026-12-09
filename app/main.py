@@ -94,6 +94,14 @@ app.include_router(security_auth.router)
 app.include_router(health_routes.router)
 app.include_router(remediation_routes.router)
 
+ENABLE_SOS_COMERCIAL_LICENSING = (
+    os.environ.get("ENABLE_SOS_COMERCIAL_LICENSING", "false").strip().lower() == "true"
+)
+if ENABLE_SOS_COMERCIAL_LICENSING:
+    from sos_comercial_licensing import router as sos_comercial_router  # noqa: E402
+
+    app.include_router(sos_comercial_router)
+
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
@@ -298,6 +306,7 @@ async def dashboard(request: Request):
             "running_containers": sum(1 for c in containers if c.get("is_running")),
             "total_containers": len(containers),
             "totp_enabled": security_auth.is_totp_enabled(),
+            "enable_sos_comercial_licensing": ENABLE_SOS_COMERCIAL_LICENSING,
         },
     )
 

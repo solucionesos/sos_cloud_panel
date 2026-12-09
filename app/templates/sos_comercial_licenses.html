@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Licencias SOS Comercial | SOS Cloud Panel</title>
+    <link rel="icon" type="image/png" href="/static/isotipo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --sos-primary: #E17726;
+            --sos-primary-hover: #c96519;
+            --sos-secondary: #51344D;
+            --sos-secondary-dark: #3b2438;
+            --sos-bg: #f5f2f0;
+            --sos-dark: #2e1f14;
+            --sos-muted: #6f665f;
+            --card-bg: #ffffff;
+            --border-color: #e4ded9;
+            --ok-green: #10b981;
+            --danger-red: #dc2626;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Poppins', 'Roboto', sans-serif; }
+        body { background: var(--sos-bg); color: var(--sos-dark); min-height: 100vh; }
+
+        header.topbar {
+            background: linear-gradient(90deg, var(--sos-secondary-dark) 0%, var(--sos-secondary) 100%);
+            color: #fff;
+            padding: 0.85rem 2rem;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+            border-bottom: 3px solid var(--sos-primary);
+            box-shadow: 0 4px 16px rgba(46, 31, 20, 0.18);
+        }
+        .brand { display: flex; align-items: center; gap: 0.9rem; }
+        .brand-logo-box {
+            background: #fff; padding: 5px 9px; border-radius: 10px; height: 42px;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .brand-logo-box img { height: 28px; width: auto; }
+        .brand-title { font-size: 1.1rem; font-weight: 700; }
+        .brand-sub { font-size: 0.74rem; color: rgba(255,255,255,0.8); }
+        .top-actions { display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap; }
+        .btn-nav, .btn-primary, .btn-secondary, .btn-danger {
+            border: none; border-radius: 8px; padding: 0.5rem 1rem; font-size: 0.82rem;
+            font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex;
+            align-items: center; gap: 0.4rem; transition: opacity 0.15s, background 0.15s;
+        }
+        .btn-nav { background: rgba(255,255,255,0.14); color: #fff; }
+        .btn-nav:hover { background: rgba(255,255,255,0.24); }
+        .btn-primary { background: var(--sos-primary); color: #fff; }
+        .btn-primary:hover { background: var(--sos-primary-hover); }
+        .btn-secondary { background: #ede7e2; color: var(--sos-dark); }
+        .btn-secondary:hover { background: #dfd6cf; }
+        .btn-danger { background: #fee2e2; color: var(--danger-red); }
+        .btn-danger:hover { background: #fecaca; }
+
+        main.container { max-width: 1320px; margin: 1.5rem auto; padding: 0 1.5rem 3rem; }
+        .toolbar {
+            display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+            gap: 1rem; margin-bottom: 1.25rem;
+        }
+        .toolbar h1 { font-size: 1.3rem; color: var(--sos-secondary); }
+        .toolbar p { font-size: 0.82rem; color: var(--sos-muted); }
+
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 1rem; }
+        .card {
+            background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 14px;
+            padding: 1.15rem; box-shadow: 0 2px 10px rgba(46,31,20,0.04); display: flex; flex-direction: column; gap: 0.8rem;
+        }
+        .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; }
+        .code-badge {
+            font-family: monospace; font-size: 0.82rem; font-weight: 700; padding: 0.2rem 0.55rem;
+            border-radius: 6px; background: #f3ece8; color: var(--sos-secondary); display: inline-block; margin-bottom: 0.25rem;
+        }
+        .status-badge {
+            font-size: 0.72rem; font-weight: 700; padding: 0.22rem 0.6rem; border-radius: 99px; text-transform: uppercase;
+        }
+        .status-active { background: #d1fae5; color: #065f46; }
+        .status-suspended { background: #fee2e2; color: #991b1b; }
+
+        .meta-list { font-size: 0.8rem; color: var(--sos-muted); display: grid; gap: 0.25rem; }
+        .meta-list strong { color: var(--sos-dark); }
+        .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+        .chip {
+            font-size: 0.71rem; padding: 0.18rem 0.5rem; border-radius: 6px;
+            background: #f5f2f0; border: 1px solid var(--border-color); color: var(--sos-dark);
+        }
+        .chip.on { background: #fff3ea; border-color: #f3c19a; color: #9c4a0d; font-weight: 600; }
+        .card-actions { display: flex; gap: 0.5rem; justify-content: flex-end; padding-top: 0.5rem; border-top: 1px solid #f0ebe7; }
+        .color-dot { width: 14px; height: 14px; border-radius: 4px; display: inline-block; vertical-align: middle; border: 1px solid rgba(0,0,0,0.15); }
+
+        .empty-state {
+            background: #fff; border: 1px dashed var(--border-color); border-radius: 14px;
+            padding: 3rem 1.5rem; text-align: center; color: var(--sos-muted);
+        }
+
+        /* Modal */
+        .modal-backdrop {
+            position: fixed; inset: 0; background: rgba(20, 14, 18, 0.65);
+            display: none; align-items: center; justify-content: center; padding: 1rem; z-index: 100;
+        }
+        .modal-backdrop.active { display: flex; }
+        .modal-box {
+            background: #fff; width: 100%; max-width: 760px; max-height: 92vh; overflow-y: auto;
+            border-radius: 16px; padding: 1.5rem; box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+        }
+        .modal-title { font-size: 1.15rem; font-weight: 700; color: var(--sos-secondary); margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; }
+        .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.85rem; }
+        .field { display: flex; flex-direction: column; gap: 0.25rem; }
+        .field label { font-size: 0.75rem; font-weight: 600; color: var(--sos-muted); }
+        .field input, .field select, .field textarea {
+            padding: 0.5rem 0.7rem; border: 1px solid #d8d0c9; border-radius: 8px; font-size: 0.84rem;
+        }
+        .section-label { font-size: 0.84rem; font-weight: 700; color: var(--sos-secondary); margin: 1.1rem 0 0.5rem; }
+        .preset-bar { display: flex; gap: 0.45rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+        .modules-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0.5rem; }
+        .mod-item {
+            display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.55rem 0.7rem;
+            border: 1px solid var(--border-color); border-radius: 10px; background: #fcfaf8; cursor: pointer;
+        }
+        .mod-item input { margin-top: 3px; accent-color: var(--sos-primary); }
+        .mod-item span { font-size: 0.78rem; font-weight: 600; display: block; }
+        .mod-item small { font-size: 0.7rem; color: var(--sos-muted); }
+        .modal-footer { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border-color); }
+        .alert-err { background: #fee2e2; color: #991b1b; padding: 0.6rem 0.85rem; border-radius: 8px; font-size: 0.8rem; margin-bottom: 0.8rem; display: none; }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <div class="brand-logo-box">
+                <img src="/static/isotipo.png" alt="SOS" onerror="this.parentElement.innerHTML='<strong style=&quot;color:#E17726&quot;>SOS</strong>'">
+            </div>
+            <div>
+                <div class="brand-title">SOS Comercial • Control de Licencias</div>
+                <div class="brand-sub">Gestión de Empresas, Planes Modulares, Odoo Multi-Versión y Branding</div>
+            </div>
+        </div>
+        <div class="top-actions">
+            <a href="/" class="btn-nav">← Volver al Panel</a>
+            <a href="/logout" class="btn-primary">Cerrar Sesión</a>
+        </div>
+    </header>
+
+    <main class="container">
+        <div class="toolbar">
+            <div>
+                <h1>Empresas y Licencias Activas</h1>
+                <p>Endpoint de la app Android: <code>POST /api/sos-comercial/bootstrap</code></p>
+            </div>
+            <button class="btn-primary" onclick="openModal()">+ Nueva Licencia</button>
+        </div>
+
+        <div id="licensesGrid" class="grid"></div>
+    </main>
+
+    <!-- Modal Crear / Editar -->
+    <div id="licenseModal" class="modal-backdrop">
+        <div class="modal-box">
+            <div class="modal-title">
+                <span id="modalTitle">Nueva Licencia SOS Comercial</span>
+                <button class="btn-secondary" onclick="closeModal()">✕</button>
+            </div>
+            <div id="formError" class="alert-err"></div>
+            <form id="licenseForm" onsubmit="saveLicense(event)">
+                <input type="hidden" id="licId">
+                <div class="form-grid">
+                    <div class="field">
+                        <label>Código de Empresa *</label>
+                        <input id="companyCode" placeholder="Ej: POLARIS-01" required style="text-transform:uppercase;">
+                    </div>
+                    <div class="field">
+                        <label>Nombre de la Empresa *</label>
+                        <input id="companyName" placeholder="Ej: Polaris S.A.S." required>
+                    </div>
+                    <div class="field">
+                        <label>Estado</label>
+                        <select id="status">
+                            <option value="active">Activa</option>
+                            <option value="suspended">Suspendida</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>Nombre del Plan</label>
+                        <input id="planName" value="Comercial Estándar">
+                    </div>
+                    <div class="field">
+                        <label>Fecha Vencimiento (opcional)</label>
+                        <input id="expiresAt" type="date">
+                    </div>
+                    <div class="field">
+                        <label>Máx. Asesores</label>
+                        <input id="maxUsers" type="number" min="1" value="5">
+                    </div>
+                    <div class="field">
+                        <label>Días Gracia Offline</label>
+                        <input id="offlineGraceDays" type="number" min="1" max="90" value="7">
+                    </div>
+                </div>
+
+                <div class="section-label">Conexión Odoo</div>
+                <div class="form-grid">
+                    <div class="field">
+                        <label>URL Base Odoo *</label>
+                        <input id="odooBaseUrl" placeholder="https://cliente.solucionesos.com" required>
+                    </div>
+                    <div class="field">
+                        <label>Base de Datos Odoo *</label>
+                        <input id="odooDatabase" placeholder="nombre_bd" required>
+                    </div>
+                    <div class="field">
+                        <label>Versión Odoo</label>
+                        <select id="odooVersion">
+                            <option value="15.0">Odoo 15.0</option>
+                            <option value="16.0">Odoo 16.0</option>
+                            <option value="17.0">Odoo 17.0</option>
+                            <option value="18.0">Odoo 18.0</option>
+                            <option value="19.0">Odoo 19.0</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="section-label">Módulos Contratados</div>
+                <div class="preset-bar">
+                    <button type="button" class="btn-secondary" onclick="applyPreset('basic')">Plan Básico</button>
+                    <button type="button" class="btn-secondary" onclick="applyPreset('standard')">Plan Comercial</button>
+                    <button type="button" class="btn-secondary" onclick="applyPreset('pro')">Plan Full Pro</button>
+                </div>
+                <div class="modules-grid">
+                    {% for m in module_labels %}
+                    <label class="mod-item">
+                        <input type="checkbox" class="mod-check" data-key="{{ m.key }}">
+                        <div>
+                            <span>{{ m.label }}</span>
+                            <small>{{ m.desc }}</small>
+                        </div>
+                    </label>
+                    {% endfor %}
+                </div>
+
+                <div class="section-label">Branding de la App</div>
+                <div class="form-grid">
+                    <div class="field">
+                        <label>Título en App</label>
+                        <input id="appTitle" value="{{ default_branding.app_title }}">
+                    </div>
+                    <div class="field">
+                        <label>Color Primario</label>
+                        <input id="primaryColor" type="color" value="{{ default_branding.primary_color }}" style="height:38px;padding:2px;">
+                    </div>
+                    <div class="field">
+                        <label>Color Secundario</label>
+                        <input id="secondaryColor" type="color" value="{{ default_branding.secondary_color }}" style="height:38px;padding:2px;">
+                    </div>
+                    <div class="field">
+                        <label>URL de Logo (opcional)</label>
+                        <input id="logoUrl" placeholder="https://.../logo.png">
+                    </div>
+                </div>
+
+                <div class="field" style="margin-top:0.85rem;">
+                    <label>Notas Internas</label>
+                    <textarea id="notes" rows="2" placeholder="Observaciones del contrato..."></textarea>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary" onclick="closeModal()">Cancelar</button>
+                    <button type="submit" class="btn-primary">Guardar Licencia</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        const PRESETS = {
+            basic: { catalog: true, pricelists: false, customers: true, create_customers: false, visits_gps: true, visit_photos: false, routes: false, orders: false, payments_portfolio: false, whatsapp_receipts: false },
+            standard: { catalog: true, pricelists: false, customers: true, create_customers: true, visits_gps: true, visit_photos: false, routes: true, orders: true, payments_portfolio: false, whatsapp_receipts: true },
+            pro: { catalog: true, pricelists: true, customers: true, create_customers: true, visits_gps: true, visit_photos: true, routes: true, orders: true, payments_portfolio: true, whatsapp_receipts: true },
+        };
+        let licensesCache = [];
+
+        function escapeHtml(s) {
+            return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        async function loadLicenses() {
+            const res = await fetch('/api/sos-comercial/admin/licenses');
+            const json = await res.json();
+            licensesCache = json.data || [];
+            renderLicenses();
+        }
+
+        function renderLicenses() {
+            const grid = document.getElementById('licensesGrid');
+            if (!licensesCache.length) {
+                grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;"><h3>Sin licencias registradas</h3><p style="margin-top:0.4rem;">Crea tu primera empresa para habilitar el acceso desde la app Android SOS Comercial.</p></div>';
+                return;
+            }
+            grid.innerHTML = licensesCache.map(lic => {
+                const modChips = Object.entries(lic.modules || {})
+                    .filter(([, v]) => v)
+                    .map(([k]) => `<span class="chip on">${escapeHtml(k)}</span>`)
+                    .join('');
+                const statusClass = lic.status === 'active' ? 'status-active' : 'status-suspended';
+                const statusLabel = lic.status === 'active' ? 'Activa' : 'Suspendida';
+                return `
+                <div class="card">
+                    <div class="card-head">
+                        <div>
+                            <div class="code-badge">${escapeHtml(lic.company_code)}</div>
+                            <h3>${escapeHtml(lic.company_name)}</h3>
+                        </div>
+                        <span class="status-badge ${statusClass}">${statusLabel}</span>
+                    </div>
+                    <div class="meta-list">
+                        <div><strong>Plan:</strong> ${escapeHtml(lic.plan_name)} · <strong>Odoo:</strong> v${escapeHtml(lic.odoo_version)}</div>
+                        <div><strong>Servidor:</strong> ${escapeHtml(lic.odoo_base_url)} (BD: <code>${escapeHtml(lic.odoo_database)}</code>)</div>
+                        <div><strong>Asesores:</strong> máx. ${lic.max_users} · <strong>Gracia offline:</strong> ${lic.offline_grace_days}d · <strong>Vence:</strong> ${lic.expires_at ? escapeHtml(lic.expires_at) : 'Sin vencimiento'}</div>
+                        <div><strong>Branding:</strong> ${escapeHtml(lic.branding?.app_title || 'SOS Comercial')} <span class="color-dot" style="background:${escapeHtml(lic.branding?.primary_color || '#E17726')}"></span> <span class="color-dot" style="background:${escapeHtml(lic.branding?.secondary_color || '#51344D')}"></span></div>
+                    </div>
+                    <div class="chips">${modChips || '<span class="chip">Solo Core</span>'}</div>
+                    <div class="card-actions">
+                        <button class="btn-secondary" onclick="editLicense(${lic.id})">Editar</button>
+                        <button class="btn-danger" onclick="deleteLicense(${lic.id}, '${escapeHtml(lic.company_code)}')">Eliminar</button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function applyPreset(name) {
+            const p = PRESETS[name] || PRESETS.standard;
+            document.querySelectorAll('.mod-check').forEach(cb => {
+                cb.checked = !!p[cb.dataset.key];
+            });
+        }
+
+        function openModal() {
+            document.getElementById('formError').style.display = 'none';
+            document.getElementById('licId').value = '';
+            document.getElementById('modalTitle').textContent = 'Nueva Licencia SOS Comercial';
+            document.getElementById('licenseForm').reset();
+            document.getElementById('primaryColor').value = '{{ default_branding.primary_color }}';
+            document.getElementById('secondaryColor').value = '{{ default_branding.secondary_color }}';
+            document.getElementById('appTitle').value = '{{ default_branding.app_title }}';
+            applyPreset('standard');
+            document.getElementById('licenseModal').classList.add('active');
+        }
+
+        function editLicense(id) {
+            const lic = licensesCache.find(x => x.id === id);
+            if (!lic) return;
+            document.getElementById('formError').style.display = 'none';
+            document.getElementById('licId').value = lic.id;
+            document.getElementById('modalTitle').textContent = 'Editar Licencia · ' + lic.company_code;
+            document.getElementById('companyCode').value = lic.company_code;
+            document.getElementById('companyName').value = lic.company_name;
+            document.getElementById('status').value = lic.status;
+            document.getElementById('planName').value = lic.plan_name;
+            document.getElementById('expiresAt').value = (lic.expires_at || '').slice(0, 10);
+            document.getElementById('maxUsers').value = lic.max_users;
+            document.getElementById('offlineGraceDays').value = lic.offline_grace_days;
+            document.getElementById('odooBaseUrl').value = lic.odoo_base_url;
+            document.getElementById('odooDatabase').value = lic.odoo_database;
+            document.getElementById('odooVersion').value = lic.odoo_version;
+            document.getElementById('appTitle').value = lic.branding?.app_title || 'SOS Comercial';
+            document.getElementById('primaryColor').value = lic.branding?.primary_color || '#E17726';
+            document.getElementById('secondaryColor').value = lic.branding?.secondary_color || '#51344D';
+            document.getElementById('logoUrl').value = lic.branding?.logo_url || '';
+            document.getElementById('notes').value = lic.notes || '';
+            document.querySelectorAll('.mod-check').forEach(cb => {
+                cb.checked = !!(lic.modules && lic.modules[cb.dataset.key]);
+            });
+            document.getElementById('licenseModal').classList.add('active');
+        }
+
+        function closeModal() {
+            document.getElementById('licenseModal').classList.remove('active');
+        }
+
+        async function saveLicense(ev) {
+            ev.preventDefault();
+            const errBox = document.getElementById('formError');
+            errBox.style.display = 'none';
+
+            const modules = {};
+            document.querySelectorAll('.mod-check').forEach(cb => { modules[cb.dataset.key] = cb.checked; });
+
+            const payload = {
+                company_code: document.getElementById('companyCode').value.trim().toUpperCase(),
+                company_name: document.getElementById('companyName').value.trim(),
+                status: document.getElementById('status').value,
+                plan_name: document.getElementById('planName').value.trim(),
+                expires_at: document.getElementById('expiresAt').value || null,
+                max_users: parseInt(document.getElementById('maxUsers').value, 10) || 5,
+                offline_grace_days: parseInt(document.getElementById('offlineGraceDays').value, 10) || 7,
+                odoo_base_url: document.getElementById('odooBaseUrl').value.trim(),
+                odoo_database: document.getElementById('odooDatabase').value.trim(),
+                odoo_version: document.getElementById('odooVersion').value,
+                modules,
+                branding: {
+                    app_title: document.getElementById('appTitle').value.trim() || 'SOS Comercial',
+                    primary_color: document.getElementById('primaryColor').value,
+                    secondary_color: document.getElementById('secondaryColor').value,
+                    logo_url: document.getElementById('logoUrl').value.trim(),
+                },
+                notes: document.getElementById('notes').value.trim(),
+            };
+
+            const id = document.getElementById('licId').value;
+            const url = id ? `/api/sos-comercial/admin/licenses/${id}` : '/api/sos-comercial/admin/licenses';
+            const method = id ? 'PUT' : 'POST';
+
+            const res = await fetch(url, {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                errBox.textContent = data.detail || 'Error al guardar la licencia.';
+                errBox.style.display = 'block';
+                return;
+            }
+            closeModal();
+            await loadLicenses();
+        }
+
+        async function deleteLicense(id, code) {
+            if (!confirm(`¿Eliminar definitivamente la licencia "${code}"?`)) return;
+            const res = await fetch(`/api/sos-comercial/admin/licenses/${id}`, { method: 'DELETE' });
+            if (res.ok) await loadLicenses();
+        }
+
+        loadLicenses();
+    </script>
+</body>
+</html>
