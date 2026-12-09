@@ -631,22 +631,31 @@ def run_image_autofix(image: str) -> Dict[str, Any]:
                 except Exception:
                     pass
 
+        cached = get_cached_trivy_scan() or {}
+        prev_row = next((x for x in (cached.get("images") or []) if x.get("image") == image), {})
         info = images_meta.get(image)
+        actual_image = image
+        if not info and prev_row.get("containers"):
+            # Fallback: Docker Compose v2 cambia '_' por '-' al reconstruir imágenes locales
+            prev_cset = set(prev_row.get("containers") or [])
+            for img_k, meta_v in images_meta.items():
+                if prev_cset & set(meta_v.get("containers") or []):
+                    info = meta_v
+                    actual_image = img_k
+                    break
         if not info:
-            raise RuntimeError(f"Imagen '{image}' no encontrada en contenedores en ejecución.")
+            raise RuntimeError(f"Imagen '{image}' no encontrada en contenedores en ejecución. Pulse 'Escanear CVEs (Trivy)' para refrescar la lista.")
         if info.get("is_self_panel"):
             raise RuntimeError("Para actualizar el propio panel use el botón '⬆️ Actualizar Panel'.")
 
         wdir = info.get("compose_dir") or ""
         services = [s for s in (info.get("compose_services") or []) if SAFE_SERVICE_RE.match(s)]
         if not wdir or not wdir.startswith("/") or not services:
-            raise RuntimeError(f"No se encontró proyecto Docker Compose válido para '{image}'.")
+            raise RuntimeError(f"No se encontró proyecto Docker Compose válido para '{actual_image}'.")
 
-        cached = get_cached_trivy_scan() or {}
-        prev_row = next((x for x in (cached.get("images") or []) if x.get("image") == image), {})
-        strategy = prev_row.get("autofix_strategy") or _detect_autofix_strategy(image, info, 1, 1, 1, 1)[0]
+        strategy = prev_row.get("autofix_strategy") or _detect_autofix_strategy(actual_image, info, 1, 1, 1, 1)[0]
         if strategy not in ("pull", "rebuild"):
-            raise RuntimeError(prev_row.get("autofix_note") or f"La imagen '{image}' no admite Auto-Fix automático ({strategy}).")
+            raise RuntimeError(prev_row.get("autofix_note") or f"La imagen '{actual_image}' no admite Auto-Fix automático ({strategy}).")
 
         _autofix_state["strategy"] = strategy
         _autofix_state["last_message"] = f"Ejecutando {strategy} en {wdir} ({', '.join(services)})..."
@@ -665,11 +674,27 @@ def run_image_autofix(image: str) -> Dict[str, Any]:
         if r2.returncode != 0:
             raise RuntimeError(f"Error recreando contenedor: {((r2.stderr or '') + (r2.stdout or '')).strip()[-280:]}")
 
-        # Re-escanear solo esta imagen para actualizar el tablero al instante
-        _autofix_state["last_message"] = f"Contenedor actualizado. Re-escaneando '{image}' con Trivy..."
-        new_scan = _scan_single_image_trivy(image, info)
+        # Re-inspeccionar por si Docker Compose v2 renombró la imagen ('_' -> '-')
+        post_image = actual_image
+        post_info = info
+        try:
+            c2 = docker.from_env()
+            post_meta = _inspect_image_compose_meta(c2)
+            c2.close()
+            orig_cset = set(info.get("containers") or [])
+            for img_k, meta_v in post_meta.items():
+                if orig_cset & set(meta_v.get("containers") or []):
+                    post_image = img_k
+                    post_info = meta_v
+                    break
+        except Exception:
+            pass
+
+        # Re-escanear solo esta imagen actualizada para refrescar el tablero al instante
+        _autofix_state["last_message"] = f"Contenedor actualizado. Re-escaneando '{post_image}' con Trivy..."
+        new_scan = _scan_single_image_trivy(post_image, post_info)
         if cached and isinstance(cached.get("images"), list):
-            updated_imgs = [new_scan if x.get("image") == image else x for x in cached["images"]]
+            updated_imgs = [new_scan if x.get("image") in (image, post_image) else x for x in cached["images"]]
             cached["images"] = updated_imgs
             cached["total_critical"] = sum(int(x.get("critical") or 0) for x in updated_imgs)
             cached["total_high"] = sum(int(x.get("high") or 0) for x in updated_imgs)
@@ -679,7 +704,7 @@ def run_image_autofix(image: str) -> Dict[str, Any]:
             storage.set_setting(TRIVY_CACHE_KEY, json.dumps(cached))
 
         msg = (
-            f"Auto-Fix ({strategy}) completado en '{image}'. "
+            f"Auto-Fix ({strategy}) completado en '{post_image}'. "
             f"Ahora: {new_scan.get('fixable_critical', 0)} Crít. corregibles / {new_scan.get('fixable_high', 0)} Altas corregibles."
         )
         _autofix_state.update({"running": False, "finished_at": int(time.time()), "last_ok": True, "last_message": msg})
