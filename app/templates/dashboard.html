@@ -32,14 +32,31 @@
         .stat-pill { background: rgba(255, 255, 255, 0.12); padding: 0.38rem 0.85rem; border-radius: 99px; font-size: 0.78rem; font-weight: 500; }
         .btn-logout { background: var(--sos-primary); color: #fff; text-decoration: none; padding: 0.42rem 0.95rem; border-radius: 8px; font-size: 0.8rem; font-weight: 600; }
         .btn-logout:hover { background: var(--sos-primary-hover); }
-        .tabs-wrapper { background: #ffffff; border-bottom: 1px solid var(--border-color); box-shadow: 0 2px 8px rgba(46, 31, 20, 0.04); }
-        .tabs-nav { max-width: 1460px; margin: 0 auto; padding: 0.3rem 1.2rem 0; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.12rem; }
-        .tab-btn { flex: 1 1 auto; justify-content: center; background: transparent; border: none; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; padding: 0.65rem 0.55rem; font-size: 0.81rem; font-weight: 600; color: var(--sos-muted); cursor: pointer; display: inline-flex; align-items: center; gap: 0.34rem; white-space: nowrap; transition: background 0.15s, color 0.15s; }
+        .sidebar-toggle-btn { background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 1.08rem; flex-shrink: 0; transition: background 0.15s; }
+        .sidebar-toggle-btn:hover { background: rgba(255,255,255,0.24); }
+        .app-shell { display: flex; min-height: calc(100vh - 68px); align-items: stretch; }
+        aside.sidebar { width: 244px; flex-shrink: 0; background: #ffffff; border-right: 1px solid var(--border-color); box-shadow: 2px 0 12px rgba(46, 31, 20, 0.04); display: flex; flex-direction: column; position: sticky; top: 68px; height: calc(100vh - 68px); transition: width 0.2s ease, transform 0.22s ease; z-index: 40; }
+        .sidebar-scroll { flex: 1; overflow-y: auto; padding: 0.85rem 0.65rem; display: flex; flex-direction: column; gap: 0.9rem; }
+        .nav-group { display: flex; flex-direction: column; gap: 0.16rem; }
+        .nav-group-label { font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--sos-muted); padding: 0.2rem 0.7rem 0.3rem; opacity: 0.85; white-space: nowrap; overflow: hidden; }
+        .tab-btn { width: 100%; justify-content: flex-start; background: transparent; border: none; border-left: 3px solid transparent; border-radius: 8px; padding: 0.58rem 0.72rem; font-size: 0.82rem; font-weight: 600; color: var(--sos-muted); cursor: pointer; display: flex; align-items: center; gap: 0.58rem; white-space: nowrap; text-decoration: none; transition: background 0.15s, color 0.15s, border-color 0.15s; }
         .tab-btn:hover { color: var(--sos-secondary); background: rgba(81, 52, 77, 0.05); }
-        .tab-btn.active { color: var(--sos-primary); border-bottom-color: var(--sos-primary); background: {{ brand.primary_tint }}; }
-        .tab-count { background: {{ brand.secondary_tint }}; color: var(--sos-secondary); font-size: 0.69rem; padding: 0.12rem 0.46rem; border-radius: 99px; font-weight: 700; line-height: 1.2; }
+        .tab-btn.active { color: var(--sos-primary); border-left-color: var(--sos-primary); background: {{ brand.primary_tint }}; }
+        .nav-ico { font-size: 1.02rem; width: 22px; text-align: center; flex-shrink: 0; line-height: 1; }
+        .nav-lbl { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+        .tab-count { background: {{ brand.secondary_tint }}; color: var(--sos-secondary); font-size: 0.68rem; padding: 0.12rem 0.48rem; border-radius: 99px; font-weight: 700; line-height: 1.2; flex-shrink: 0; }
         .tab-btn.active .tab-count { background: {{ brand.primary_ring }}; color: var(--sos-primary); }
-        main.container { max-width: 1460px; margin: 0 auto; padding: 1.5rem 1.5rem 3rem; }
+        .sidebar-footer { padding: 0.6rem 0.65rem; border-top: 1px solid var(--border-color); }
+        .sidebar-collapse-btn { width: 100%; background: #faf8f6; border: 1px solid var(--border-color); border-radius: 8px; padding: 0.48rem 0.7rem; font-size: 0.76rem; font-weight: 600; color: var(--sos-muted); cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.45rem; }
+        .sidebar-collapse-btn:hover { background: #f0ebe6; color: var(--sos-dark); }
+        .app-shell.sidebar-collapsed aside.sidebar { width: 68px; }
+        .app-shell.sidebar-collapsed .nav-group-label, .app-shell.sidebar-collapsed .nav-lbl, .app-shell.sidebar-collapsed .tab-count { display: none; }
+        .app-shell.sidebar-collapsed .tab-btn { justify-content: center; padding: 0.62rem 0; }
+        .app-shell.sidebar-collapsed .nav-group { gap: 0.25rem; padding-bottom: 0.4rem; border-bottom: 1px solid #f0ebe7; }
+        .app-shell.sidebar-collapsed .nav-group:last-child { border-bottom: none; }
+        .sidebar-backdrop { display: none; position: fixed; inset: 0; background: rgba(20, 14, 18, 0.55); z-index: 90; }
+        .sidebar-backdrop.active { display: block; }
+        main.container { flex: 1; min-width: 0; max-width: 100%; padding: 1.4rem 1.7rem 3rem; }
         .tab-panel { display: none; }
         .tab-panel.active { display: block; }
         .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.85rem; margin-bottom: 1.25rem; }
@@ -109,13 +126,21 @@
         .modal-header { padding: 1rem 1.4rem; background: #2b2b36; display: flex; align-items: center; justify-content: space-between; }
         .modal-body { padding: 1.2rem; overflow-y: auto; font-family: monospace; font-size: 0.8rem; white-space: pre-wrap; line-height: 1.45; color: #d1d5db; }
         .btn-close { background: var(--sos-primary); color: #fff; border: none; padding: 0.45rem 0.95rem; border-radius: 8px; cursor: pointer; font-weight: 600; min-height: 40px; }
-        @media (max-width: 1120px) { .tab-btn { flex: 1 1 calc(25% - 0.2rem); font-size: 0.8rem; padding: 0.58rem 0.5rem; } }
-        @media (max-width: 720px) { header.topbar, .tabs-nav, main.container { padding-left: 0.85rem; padding-right: 0.85rem; } .tab-btn { flex: 1 1 calc(50% - 0.2rem); } .search-input { width: 100%; } }
+        @media (max-width: 960px) {
+            aside.sidebar { position: fixed; top: 0; left: 0; height: 100vh; width: 260px !important; transform: translateX(-100%); box-shadow: 0 12px 32px rgba(0,0,0,0.3); z-index: 95; }
+            aside.sidebar.mobile-open { transform: translateX(0); }
+            .app-shell.sidebar-collapsed .nav-group-label, .app-shell.sidebar-collapsed .nav-lbl, .app-shell.sidebar-collapsed .tab-count { display: block; }
+            .app-shell.sidebar-collapsed .tab-btn { justify-content: flex-start; padding: 0.58rem 0.72rem; }
+            .sidebar-footer { display: none; }
+            main.container { padding: 1.15rem 1rem 2.5rem; }
+        }
+        @media (max-width: 720px) { header.topbar { padding-left: 0.85rem; padding-right: 0.85rem; } .brand-sub { display: none; } .search-input { width: 100%; } }
     </style>
 </head>
 <body>
     <header class="topbar">
         <div class="brand">
+            <button type="button" class="sidebar-toggle-btn" id="btnSidebarToggle" onclick="toggleSidebar()" title="Expandir / Colapsar menú">☰</button>
             <div class="brand-logo-box">
                 <img src="{{ brand.icon_url }}" alt="{{ brand.short_name }}" onerror="this.parentElement.innerHTML='<strong style=&quot;color:{{ brand.primary }}&quot;>{{ brand.short_name }}</strong>'">
             </div>
@@ -132,25 +157,44 @@
         </div>
     </header>
 
-    <div class="tabs-wrapper">
-        <nav class="tabs-nav">
-            <button class="tab-btn active" data-tab="monitoreo" title="Monitor de CPU, RAM, Disco y Procesos" onclick="switchTab('monitoreo')">📊 Monitoreo</button>
-            <button class="tab-btn" data-tab="bases" title="Bases de Datos Odoo y Acceso SSO 1-Clic" onclick="switchTab('bases')">🗄️ Bases Odoo <span class="tab-count">{{ total_dbs }}</span></button>
-            <button class="tab-btn" data-tab="contenedores" title="Contenedores Docker y Logs" onclick="switchTab('contenedores')">🐳 Contenedores <span class="tab-count">{{ running_containers }}/{{ total_containers }}</span></button>
-            <button class="tab-btn" data-tab="respaldos" title="Respaldos Verificados, Restore-Test, age y Nube" onclick="switchTab('respaldos')">💾 Respaldos</button>
-            <button class="tab-btn" data-tab="amenazas" title="Guardián Activo: Firewall, Fuerza Bruta SSH/Odoo e Integridad" onclick="switchTab('amenazas')">🚨 Guardián</button>
-            <button class="tab-btn" data-tab="postura" title="Puertos Expuestos, Hardening SSH, Trivy CVEs y CrowdSec CTI" onclick="switchTab('postura')">🔒 Postura y CVEs</button>
-            <button class="tab-btn" data-tab="salud" title="Uptime 1 min, Certificados SSL y Escáner Web/DNS" onclick="switchTab('salud')">🩺 Salud y SSL</button>
-            <button class="tab-btn" data-tab="cumplimiento" title="Cumplimiento Normativo (Ley 1581 / ISO 27001) y Antivirus Filestore" onclick="switchTab('cumplimiento')">📋 Cumplimiento</button>
-            <button class="tab-btn" data-tab="clientes" title="Administrador de Clientes, Bases Vinculadas y Perfiles de Usuario" onclick="switchTab('clientes')">👥 Clientes</button>
-            <button class="tab-btn" data-tab="auditoria" title="Bitácora de Auditoría, Sesiones Activas y 2FA" onclick="switchTab('auditoria')">🛡️ Auditoría y 2FA</button>
-            {% if enable_sos_comercial_licensing %}
-            <a class="tab-btn" href="/sos-comercial/licenses" style="text-decoration:none;" title="Control de Licencias y Módulos App Android SOS Comercial">📱 Licencias SOS Comercial</a>
-            {% endif %}
-        </nav>
-    </div>
+    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeMobileSidebar()"></div>
+    <div class="app-shell" id="appShell">
+        <aside class="sidebar" id="appSidebar" aria-label="Menú principal">
+            <div class="sidebar-scroll">
+                <div class="nav-group">
+                    <div class="nav-group-label">Infraestructura</div>
+                    <button class="tab-btn active" data-tab="monitoreo" title="Monitor de CPU, RAM, Disco y Procesos" onclick="switchTab('monitoreo')"><span class="nav-ico">📊</span><span class="nav-lbl">Monitoreo</span></button>
+                    <button class="tab-btn" data-tab="contenedores" title="Contenedores Docker y Logs" onclick="switchTab('contenedores')"><span class="nav-ico">🐳</span><span class="nav-lbl">Contenedores</span><span class="tab-count">{{ running_containers }}/{{ total_containers }}</span></button>
+                    <button class="tab-btn" data-tab="salud" title="Uptime 1 min, Certificados SSL y Escáner Web/DNS" onclick="switchTab('salud')"><span class="nav-ico">🩺</span><span class="nav-lbl">Salud y SSL</span></button>
+                </div>
+                <div class="nav-group">
+                    <div class="nav-group-label">Odoo y Datos</div>
+                    <button class="tab-btn" data-tab="bases" title="Bases de Datos Odoo y Acceso SSO 1-Clic" onclick="switchTab('bases')"><span class="nav-ico">🗄️</span><span class="nav-lbl">Bases Odoo</span><span class="tab-count">{{ total_dbs }}</span></button>
+                    <button class="tab-btn" data-tab="respaldos" title="Respaldos Verificados, Restore-Test, age y Nube" onclick="switchTab('respaldos')"><span class="nav-ico">💾</span><span class="nav-lbl">Respaldos</span></button>
+                </div>
+                <div class="nav-group">
+                    <div class="nav-group-label">Seguridad y Gobierno</div>
+                    <button class="tab-btn" data-tab="amenazas" title="Guardián Activo: Firewall, Fuerza Bruta SSH/Odoo e Integridad" onclick="switchTab('amenazas')"><span class="nav-ico">🚨</span><span class="nav-lbl">Guardián</span></button>
+                    <button class="tab-btn" data-tab="postura" title="Puertos Expuestos, Hardening SSH, Trivy CVEs y CrowdSec CTI" onclick="switchTab('postura')"><span class="nav-ico">🔒</span><span class="nav-lbl">Postura y CVEs</span></button>
+                    <button class="tab-btn" data-tab="cumplimiento" title="Cumplimiento Normativo (Ley 1581 / ISO 27001) y Antivirus Filestore" onclick="switchTab('cumplimiento')"><span class="nav-ico">📋</span><span class="nav-lbl">Cumplimiento</span></button>
+                    <button class="tab-btn" data-tab="auditoria" title="Bitácora de Auditoría, Sesiones Activas y 2FA" onclick="switchTab('auditoria')"><span class="nav-ico">🛡️</span><span class="nav-lbl">Auditoría y 2FA</span></button>
+                </div>
+                <div class="nav-group">
+                    <div class="nav-group-label">Comercial y Clientes</div>
+                    <button class="tab-btn" data-tab="clientes" title="Administrador de Clientes, Bases Vinculadas y Perfiles de Usuario" onclick="switchTab('clientes')"><span class="nav-ico">👥</span><span class="nav-lbl">Clientes</span></button>
+                    {% if enable_sos_comercial_licensing %}
+                    <a class="tab-btn" href="/sos-comercial/licenses" title="Control de Licencias y Módulos App Android SOS Comercial"><span class="nav-ico">📱</span><span class="nav-lbl">Licencias SOS</span></a>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="sidebar-footer">
+                <button type="button" class="sidebar-collapse-btn" onclick="toggleSidebar()" title="Colapsar / Expandir menú lateral">
+                    <span id="sidebarCollapseIcon">◀</span><span class="nav-lbl">Colapsar menú</span>
+                </button>
+            </div>
+        </aside>
 
-    <main class="container">
+        <main class="container">
         <section id="tab-monitoreo" class="tab-panel active">
             <div class="toolbar">
                 <div class="toolbar-left">
@@ -1088,7 +1132,8 @@
                 </div>
             </div>
         </section>
-    </main>
+        </main>
+    </div>
 
     <div class="modal-backdrop" id="clientEditModal">
         <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:640px;">
@@ -1498,7 +1543,26 @@
         let currentLogContainer = null;
         let containerStatusFilter = 'running';
 
+        function toggleSidebar() {
+            const shell = document.getElementById('appShell');
+            const sb = document.getElementById('appSidebar');
+            const bd = document.getElementById('sidebarBackdrop');
+            if (window.innerWidth <= 960) {
+                const open = sb.classList.toggle('mobile-open');
+                bd.classList.toggle('active', open);
+                return;
+            }
+            const collapsed = shell.classList.toggle('sidebar-collapsed');
+            localStorage.setItem('sos_sidebar_collapsed', collapsed ? '1' : '0');
+            const ico = document.getElementById('sidebarCollapseIcon');
+            if (ico) ico.innerText = collapsed ? '▶' : '◀';
+        }
+        function closeMobileSidebar() {
+            document.getElementById('appSidebar')?.classList.remove('mobile-open');
+            document.getElementById('sidebarBackdrop')?.classList.remove('active');
+        }
         function switchTab(tabName) {
+            closeMobileSidebar();
             currentTab = tabName;
             localStorage.setItem('sos_active_tab', tabName);
             document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.tab === tabName));
@@ -3852,6 +3916,11 @@
         }
 
         document.addEventListener('DOMContentLoaded', () => {
+            if (localStorage.getItem('sos_sidebar_collapsed') === '1' && window.innerWidth > 960) {
+                document.getElementById('appShell')?.classList.add('sidebar-collapsed');
+                const ico = document.getElementById('sidebarCollapseIcon');
+                if (ico) ico.innerText = '▶';
+            }
             filterContainers();
             switchTab(currentTab);
             setInterval(() => { if (autoRefreshOn && currentTab === 'monitoreo' && !document.hidden) fetchMonitoring(); }, 3000);
