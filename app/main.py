@@ -98,9 +98,9 @@ ENABLE_SOS_COMERCIAL_LICENSING = (
     os.environ.get("ENABLE_SOS_COMERCIAL_LICENSING", "false").strip().lower() == "true"
 )
 if ENABLE_SOS_COMERCIAL_LICENSING:
-    from sos_comercial_licensing import router as sos_comercial_router  # noqa: E402
+    import sos_comercial_licensing  # noqa: E402
 
-    app.include_router(sos_comercial_router)
+    app.include_router(sos_comercial_licensing.router)
 
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -307,6 +307,8 @@ async def dashboard(request: Request):
             "total_containers": len(containers),
             "totp_enabled": security_auth.is_totp_enabled(),
             "enable_sos_comercial_licensing": ENABLE_SOS_COMERCIAL_LICENSING,
+            "sos_comercial_module_labels": sos_comercial_licensing.MODULE_LABELS if ENABLE_SOS_COMERCIAL_LICENSING else [],
+            "sos_comercial_default_branding": sos_comercial_licensing.DEFAULT_BRANDING if ENABLE_SOS_COMERCIAL_LICENSING else {},
         },
     )
 

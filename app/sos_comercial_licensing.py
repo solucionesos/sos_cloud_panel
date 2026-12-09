@@ -280,14 +280,7 @@ init_db()
 async def licenses_page(request: Request):
     if not _is_panel_admin(request):
         return RedirectResponse(url="/login", status_code=302)
-    return templates.TemplateResponse(
-        "sos_comercial_licenses.html",
-        {
-            "request": request,
-            "module_labels": MODULE_LABELS,
-            "default_branding": DEFAULT_BRANDING,
-        },
-    )
+    return RedirectResponse(url="/?tab=licencias", status_code=302)
 
 
 @router.get("/api/sos-comercial/admin/licenses")
