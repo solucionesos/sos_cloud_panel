@@ -38,22 +38,34 @@ def hardening_overview(request: Request):
             "available": host_hardening.is_trivy_available(),
             "scanning": host_hardening._trivy_lock.locked(),
             "last_scan": host_hardening.get_cached_trivy_scan(),
+            "running_targets": host_hardening.list_running_scan_targets(),
         },
         "autofix": host_hardening.get_autofix_status(),
     })
 
 
 @router.post("/api/hardening/trivy/scan")
-def trigger_trivy_scan(request: Request):
+async def trigger_trivy_scan(request: Request):
     rbac.require_admin(request)
     if not host_hardening.is_trivy_available():
         return JSONResponse({"ok": False, "message": "Trivy no está instalado en este contenedor."}, status_code=400)
     if host_hardening._trivy_lock.locked():
         return JSONResponse({"ok": False, "message": "Ya hay un escaneo Trivy en ejecución."}, status_code=409)
 
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    target = str((body or {}).get("target") or "").strip() if isinstance(body, dict) else ""
+
+    if target:
+        threading.Thread(target=host_hardening.run_trivy_scan_single, args=(target,), name="sos-trivy-single", daemon=True).start()
+        audit.log_event(request, "hardening.trivy_scan_single", target=target, status="ok", detail="Escaneo individual iniciado en segundo plano")
+        return JSONResponse({"ok": True, "message": f"Escaneo Trivy iniciado solo para '{target}'. Actualice en 10–30 s."})
+
     threading.Thread(target=host_hardening.run_trivy_scan, name="sos-trivy-scan", daemon=True).start()
     audit.log_event(request, "hardening.trivy_scan", target="docker_images", status="ok", detail="Escaneo de CVEs iniciado en segundo plano")
-    return JSONResponse({"ok": True, "message": "Escaneo de vulnerabilidades (Trivy) iniciado en segundo plano. Actualice en 30–90 s."})
+    return JSONResponse({"ok": True, "message": "Escaneo completo de vulnerabilidades (Trivy) iniciado en segundo plano. Actualice en 30–90 s."})
 
 
 @router.post("/api/hardening/trivy/autofix")

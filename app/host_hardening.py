@@ -563,6 +563,98 @@ def _scan_single_image_trivy(image: str, meta_info: Optional[Dict[str, Any]] = N
         }
 
 
+def list_running_scan_targets() -> List[Dict[str, Any]]:
+    """Lista las imágenes y contenedores en ejecución disponibles para escaneo individual."""
+    client = None
+    try:
+        client = docker.from_env()
+        meta = _inspect_image_compose_meta(client)
+        return [
+            {"image": img, "containers": sorted(info.get("containers") or [])}
+            for img, info in sorted(meta.items())
+        ]
+    except Exception:
+        return []
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+
+def run_trivy_scan_single(target: str) -> Dict[str, Any]:
+    """Escanea con Trivy una sola imagen o contenedor en ejecución y actualiza el reporte cacheado."""
+    if not is_trivy_available():
+        return {"ok": False, "message": "Binario 'trivy' no instalado en el contenedor."}
+
+    if not _trivy_lock.acquire(blocking=False):
+        return {"ok": False, "message": "Ya hay un escaneo de CVEs Trivy en curso."}
+
+    try:
+        needle = (target or "").strip()
+        if not needle:
+            return {"ok": False, "message": "Debe indicar un contenedor o imagen."}
+
+        client = None
+        try:
+            client = docker.from_env()
+            images_meta = _inspect_image_compose_meta(client)
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+
+        matched_img = None
+        matched_info = None
+        if needle in images_meta:
+            matched_img = needle
+            matched_info = images_meta[needle]
+        else:
+            for img, info in images_meta.items():
+                if needle in (info.get("containers") or []):
+                    matched_img = img
+                    matched_info = info
+                    break
+
+        if not matched_img:
+            return {"ok": False, "message": f"Contenedor o imagen '{needle}' no encontrado en ejecución."}
+
+        new_scan = _scan_single_image_trivy(matched_img, matched_info)
+        cached = get_cached_trivy_scan() or {"ok": True, "images": []}
+        prev_imgs = list(cached.get("images") or [])
+        replaced = False
+        updated_imgs: List[Dict[str, Any]] = []
+        cset = set((matched_info or {}).get("containers") or [])
+        for row in prev_imgs:
+            if row.get("image") == matched_img or (cset and (cset & set(row.get("containers") or []))):
+                if not replaced:
+                    updated_imgs.append(new_scan)
+                    replaced = True
+            else:
+                updated_imgs.append(row)
+        if not replaced:
+            updated_imgs.append(new_scan)
+
+        updated_imgs.sort(key=lambda x: (-int(x.get("fixable_critical") or 0), -int(x.get("critical") or 0), -int(x.get("high") or 0), x.get("image", "")))
+        report = {
+            "ok": True,
+            "scanned_at": int(time.time()),
+            "images_scanned": len(updated_imgs),
+            "total_critical": sum(int(x.get("critical") or 0) for x in updated_imgs),
+            "total_high": sum(int(x.get("high") or 0) for x in updated_imgs),
+            "total_fixable_critical": sum(int(x.get("fixable_critical") or 0) for x in updated_imgs),
+            "total_fixable_high": sum(int(x.get("fixable_high") or 0) for x in updated_imgs),
+            "images": updated_imgs,
+        }
+        storage.set_setting(TRIVY_CACHE_KEY, json.dumps(report))
+        return {"ok": True, "image_scan": new_scan, "report": report}
+    finally:
+        _trivy_lock.release()
+
+
 def run_trivy_scan() -> Dict[str, Any]:
     """Escanea vulnerabilidades HIGH/CRITICAL en todas las imágenes Docker en ejecución."""
     if not is_trivy_available():

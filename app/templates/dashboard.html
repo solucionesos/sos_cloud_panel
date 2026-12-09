@@ -1086,9 +1086,17 @@
             </div>
 
             <div class="proc-panel" style="margin-bottom:1.4rem;">
-                <div class="proc-toolbar">
-                    <strong style="color:var(--sos-secondary);font-size:0.93rem;">🧪 Vulnerabilidades en Imágenes Docker (Trivy — HIGH / CRITICAL)</strong>
-                    <span style="font-size:0.74rem;color:var(--sos-muted);">Prioriza vulnerabilidades <strong>con parche disponible</strong> (Auto-Fix 1-Clic)</span>
+                <div class="proc-toolbar" style="flex-wrap:wrap;gap:0.6rem;">
+                    <div class="toolbar-left" style="flex-wrap:wrap;">
+                        <strong style="color:var(--sos-secondary);font-size:0.93rem;">🧪 Vulnerabilidades en Imágenes Docker (Trivy — HIGH / CRITICAL)</strong>
+                        <span style="font-size:0.74rem;color:var(--sos-muted);">Prioriza vulnerabilidades <strong>con parche disponible</strong> (Auto-Fix 1-Clic)</span>
+                    </div>
+                    <div class="toolbar-right" style="gap:0.45rem;">
+                        <select id="trivySingleTarget" style="padding:0.36rem 0.62rem;border-radius:8px;border:1.5px solid var(--border-color);font-size:0.77rem;background:#fff;max-width:260px;">
+                            <option value="">Seleccionar contenedor...</option>
+                        </select>
+                        <button class="btn-secondary" id="btnTrivySingleScan" style="min-height:32px;padding:0.28rem 0.72rem;font-size:0.76rem;" onclick="triggerTrivySingleScan(this)">🔍 Escanear solo este</button>
+                    </div>
                 </div>
                 <div id="hdAutofixBanner" style="display:none;padding:0.75rem 1.15rem;border-bottom:1px solid var(--border-color);font-size:0.8rem;font-weight:600;"></div>
                 <div class="table-scroll" style="max-height:420px;">
@@ -3837,6 +3845,19 @@
                 const tVal = document.getElementById('hdTrivyCountsVal');
                 const tSub = document.getElementById('hdTrivySub');
                 const tTbody = document.getElementById('hdTrivyTbody');
+                const selTarget = document.getElementById('trivySingleTarget');
+                if (selTarget) {
+                    const prevVal = selTarget.value;
+                    const targets = trivy.running_targets || [];
+                    const opts = ['<option value="">Seleccionar contenedor...</option>'];
+                    targets.forEach(t => {
+                        const cnames = (t.containers || []).join(', ');
+                        const label = cnames ? `${cnames} (${t.image})` : t.image;
+                        opts.push(`<option value="${escHtml(t.image)}">${escHtml(label)}</option>`);
+                    });
+                    selTarget.innerHTML = opts.join('');
+                    if (prevVal && targets.some(t => t.image === prevVal)) selTarget.value = prevVal;
+                }
                 const last = trivy.last_scan;
                 if (!trivy.available) {
                     tPill.className = 'pill'; tPill.innerText = 'No instalado';
@@ -3876,12 +3897,13 @@
                         const detBtn = (im.top_cves && im.top_cves.length)
                             ? `<button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.55rem;font-size:0.73rem;" onclick="showTrivyImageDetail(${idx})">📋 Ver CVEs (${im.top_cves.length})</button>`
                             : '';
+                        const rescanBtn = `<button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.55rem;font-size:0.73rem;" onclick="triggerTrivySingleScan(this, '${escHtml(im.image)}')" title="Re-escanear solo esta imagen con Trivy">🔄 Re-escanear</button>`;
                         return `<tr>
                             <td><strong><code>${escHtml(im.image)}</code></strong></td>
                             <td style="font-size:0.76rem;">${escHtml((im.containers || []).join(', '))}</td>
                             <td><span class="pill ${fc > 0 ? 'pill-stopped' : 'pill-running'}">${fc}</span> <span style="color:var(--sos-muted);font-size:0.72rem;">/ ${im.critical}</span></td>
                             <td><span class="pill ${fh > 0 ? '' : 'pill-running'}">${fh}</span> <span style="color:var(--sos-muted);font-size:0.72rem;">/ ${im.high}</span></td>
-                            <td><div style="display:flex;flex-wrap:wrap;gap:0.4rem;align-items:center;">${detBtn}${actBtn}</div></td>
+                            <td><div style="display:flex;flex-wrap:wrap;gap:0.4rem;align-items:center;">${rescanBtn}${detBtn}${actBtn}</div></td>
                         </tr>`;
                     }).join('') : '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">No hay contenedores en ejecución para escanear.</td></tr>';
                 } else {
@@ -3947,9 +3969,35 @@
             const orig = btn.innerText;
             btn.disabled = true; btn.innerText = '⏳ Iniciando Trivy...';
             try {
-                const res = await fetch('/api/hardening/trivy/scan', {method: 'POST'});
+                const res = await fetch('/api/hardening/trivy/scan', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: '{}'
+                });
                 const d = await res.json().catch(() => ({}));
                 alert(d.message || 'Escaneo iniciado.');
+                fetchHardeningOverview();
+            } finally { btn.disabled = false; btn.innerText = orig; }
+        }
+
+        async function triggerTrivySingleScan(btn, explicitTarget = '') {
+            const target = (explicitTarget || (document.getElementById('trivySingleTarget')?.value || '')).trim();
+            if (!target) {
+                alert('Seleccione primero un contenedor o imagen de la lista.');
+                return;
+            }
+            const orig = btn.innerText;
+            btn.disabled = true; btn.innerText = '⏳ Escaneando...';
+            try {
+                const res = await fetch('/api/hardening/trivy/scan', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({target})
+                });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok || !d.ok) {
+                    alert(d.message || d.detail || 'Error iniciando escaneo individual.');
+                }
                 fetchHardeningOverview();
             } finally { btn.disabled = false; btn.innerText = orig; }
         }
