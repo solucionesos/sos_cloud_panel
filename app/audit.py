@@ -1,4 +1,5 @@
-"""Registro centralizado de eventos de auditoría (fail-open)."""
+"""Registro centralizado de eventos de auditoría (fail-open) y extracción segura de IP cliente."""
+import ipaddress
 import logging
 from typing import Optional
 
@@ -9,16 +10,35 @@ import storage
 _logger = logging.getLogger("sos_audit")
 
 
+def _is_trusted_proxy(ip_str: str) -> bool:
+    """Solo confía en cabeceras X-Forwarded-For / X-Real-IP si provienen de un proxy local o red Docker."""
+    try:
+        ip_obj = ipaddress.ip_address(ip_str.strip())
+        return ip_obj.is_loopback or ip_obj.is_private
+    except ValueError:
+        return False
+
+
 def get_client_ip(request: Optional[Request]) -> str:
     if request is None:
         return "system"
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    real_ip = request.headers.get("x-real-ip")
-    if real_ip:
-        return real_ip.strip()
-    return request.client.host if request.client else "unknown"
+    peer_ip = request.client.host if request.client else "unknown"
+    if _is_trusted_proxy(peer_ip):
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            candidate = fwd.split(",")[0].strip()
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                pass
+        real_ip = request.headers.get("x-real-ip")
+        if real_ip:
+            candidate = real_ip.strip()
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                pass
+    return peer_ip
 
 
 def log_event(

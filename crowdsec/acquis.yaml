@@ -1,0 +1,11 @@
+# Adquisición de logs del servidor host para CrowdSec (SSH + Nginx)
+filenames:
+  - /var/log/host/auth.log
+  - /var/log/host/secure
+labels:
+  type: syslog
+---
+filenames:
+  - /var/log/host/nginx/*.log
+labels:
+  type: nginx

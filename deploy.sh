@@ -31,6 +31,7 @@ MODE_UPDATE=false
 NON_INTERACTIVE=false
 SKIP_SSO=false
 SETUP_NGINX=false
+ENABLE_CROWDSEC=false
 CLI_DOMAIN=""
 CLI_SSL_EMAIL=""
 CLI_THEME=""
@@ -51,6 +52,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --nginx)
       SETUP_NGINX=true
+      shift
+      ;;
+    --crowdsec)
+      ENABLE_CROWDSEC=true
       shift
       ;;
     --domain)
@@ -100,7 +105,11 @@ if [[ "$MODE_UPDATE" == "true" ]]; then
     git pull --ff-only
   fi
   log "Reconstruyendo y reiniciando contenedor..."
-  $COMPOSE_CMD up -d --build
+  if [[ -f .env ]] && grep -q '^CROWDSEC_ENABLED=true' .env; then
+    $COMPOSE_CMD --profile crowdsec up -d --build
+  else
+    $COMPOSE_CMD up -d --build
+  fi
   log "Actualización completada."
   exit 0
 fi
@@ -254,6 +263,7 @@ PANEL_BIND_IP=127.0.0.1
 PANEL_PORT=$IN_PORT
 DOCKER_NETWORK=$IN_NET
 HOST_NGINX_SITES=/etc/nginx/sites-enabled
+CROWDSEC_ENABLED=$ENABLE_CROWDSEC
 EOF
   chmod 600 .env
   log "Archivo .env creado con permisos 600."
@@ -285,8 +295,13 @@ if ! docker network inspect "$DOCKER_NETWORK" >/dev/null 2>&1; then
 fi
 
 # 5. Levantar el servicio
-log "Construyendo e iniciando sos_cloud_panel..."
-$COMPOSE_CMD up -d --build
+if [[ "$ENABLE_CROWDSEC" == "true" || "${CROWDSEC_ENABLED:-false}" == "true" ]]; then
+  log "Construyendo e iniciando sos_cloud_panel + CrowdSec..."
+  $COMPOSE_CMD --profile crowdsec up -d --build
+else
+  log "Construyendo e iniciando sos_cloud_panel..."
+  $COMPOSE_CMD up -d --build
+fi
 
 # 6. Configurar Nginx + SSL opcionalmente
 TARGET_PANEL_DOMAIN="${CLI_DOMAIN:-${PANEL_DOMAIN:-}}"

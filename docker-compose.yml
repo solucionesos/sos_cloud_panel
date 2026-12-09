@@ -4,7 +4,12 @@ services:
     container_name: ${PANEL_CONTAINER_NAME:-sos_cloud_panel}
     restart: always
     pid: "host"
-    privileged: true
+    cap_add:
+      - NET_ADMIN
+      - SYS_ADMIN
+      - SYS_PTRACE
+    security_opt:
+      - no-new-privileges:true
     env_file:
       - .env
     ports:
@@ -20,6 +25,21 @@ services:
       - /:/hostfs:ro
     networks:
       - pg_net
+
+  crowdsec:
+    image: crowdsecurity/crowdsec:latest
+    container_name: ${CROWDSEC_CONTAINER_NAME:-sos_crowdsec}
+    profiles:
+      - crowdsec
+    restart: unless-stopped
+    environment:
+      - COLLECTIONS=crowdsecurity/linux crowdsecurity/sshd crowdsecurity/nginx crowdsecurity/http-cve crowdsecurity/base-http-scenarios
+      - GID=1000
+    volumes:
+      - ./crowdsec/acquis.yaml:/etc/crowdsec/acquis.yaml:ro
+      - ./data/crowdsec/db:/var/lib/crowdsec/data
+      - ./data/crowdsec/config:/etc/crowdsec
+      - /var/log:/var/log/host:ro
 
 networks:
   pg_net:

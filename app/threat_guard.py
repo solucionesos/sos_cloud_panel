@@ -62,6 +62,10 @@ NGINX_LINE_RE = re.compile(
 HONEYPOT_PREFIXES = (
     "/.env",
     "/.git/",
+    "/.aws/",
+    "/.ssh/",
+    "/.kube/",
+    "/id_rsa",
     "/wp-login.php",
     "/wp-admin",
     "/xmlrpc.php",
@@ -70,6 +74,10 @@ HONEYPOT_PREFIXES = (
     "/vendor/phpunit",
     "/boaform/",
     "/actuator/env",
+    "/actuator/heapdump",
+    "/debug/pprof",
+    "/debug/vars",
+    "/server-status",
     "/cgi-bin/",
     "/eval-stdin.php",
 )
@@ -248,6 +256,23 @@ def sync_firewall_rules() -> Dict[str, Any]:
                 desired_v4.add(str(ip_obj))
         except ValueError:
             continue
+
+    # Integrar decisiones locales activas de CrowdSec en SOS_GUARD (respetando IPs exentas)
+    try:
+        import crowdsec_client
+        for cs_ip in crowdsec_client.get_local_ban_ips(limit=200):
+            if is_ip_exempt(cs_ip):
+                continue
+            try:
+                ip_obj = ipaddress.ip_address(cs_ip)
+                if ip_obj.version == 6:
+                    desired_v6.add(str(ip_obj))
+                else:
+                    desired_v4.add(str(ip_obj))
+            except ValueError:
+                continue
+    except Exception:
+        pass
 
     for is_v6, desired in ((False, desired_v4), (True, desired_v6)):
         if not _ensure_chain_for_proto(ipv6=is_v6):
@@ -515,6 +540,8 @@ CRITICAL_HOST_PATTERNS = [
     "/hostfs/etc/ssh/sshd_config",
     "/hostfs/etc/sudoers",
     "/hostfs/etc/passwd",
+    "/hostfs/etc/ld.so.preload",
+    "/hostfs/etc/hosts",
 ]
 
 

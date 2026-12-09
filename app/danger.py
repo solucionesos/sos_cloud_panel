@@ -39,10 +39,7 @@ _attempts: Dict[str, Tuple[int, float]] = {}
 
 
 def _client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
+    return audit.get_client_ip(request)
 
 
 def _authorize(request: Request, data: dict) -> None:

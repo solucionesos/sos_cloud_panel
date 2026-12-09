@@ -4,7 +4,7 @@ import hmac
 import os
 import secrets
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import docker
 from fastapi import FastAPI, Form, HTTPException, Request
@@ -30,6 +30,11 @@ import storage
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    pw = (os.environ.get("PANEL_ADMIN_PASSWORD") or "").strip()
+    if (not pw or pw == "admin") and os.environ.get("ALLOW_WEAK_PASSWORD", "").lower() != "true":
+        raise RuntimeError(
+            "ARRANQUE BLOQUEADO (fail-closed): Configure una PANEL_ADMIN_PASSWORD segura en .env antes de iniciar."
+        )
     storage.init_db()
     storage.recover_interrupted_backup_runs()
     scheduler.start_scheduler()
@@ -39,12 +44,41 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="SOS Cloud Control Panel - Odoo.sh Style", lifespan=lifespan)
 
+
+def _is_https_request(request: Request) -> bool:
+    if os.environ.get("COOKIE_SECURE", "").strip().lower() == "false":
+        return False
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
+@app.middleware("http")
+async def security_hardening_middleware(request: Request, call_next):
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        origin = (request.headers.get("origin") or "").strip()
+        if origin and origin != "null":
+            req_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip().lower()
+            orig_host = (urlparse(origin).netloc or "").strip().lower()
+            if req_host and orig_host and orig_host != req_host:
+                return JSONResponse({"ok": False, "detail": "Solicitud bloqueada por política CSRF (Origin inválido)."}, status_code=403)
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=()")
+    if _is_https_request(request):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
 from danger import router as admin_actions_router  # noqa: E402
 from backups import router as backups_router  # noqa: E402
 import backup_routes  # noqa: E402
 import clients_routes  # noqa: E402
 import compliance_routes  # noqa: E402
+import crowdsec_routes  # noqa: E402
 import guard_routes  # noqa: E402
+import hardening_routes  # noqa: E402
 import health_routes  # noqa: E402
 import remediation_routes  # noqa: E402
 
@@ -53,7 +87,9 @@ app.include_router(backups_router)
 app.include_router(backup_routes.router)
 app.include_router(clients_routes.router)
 app.include_router(compliance_routes.router)
+app.include_router(crowdsec_routes.router)
 app.include_router(guard_routes.router)
+app.include_router(hardening_routes.router)
 app.include_router(security_auth.router)
 app.include_router(health_routes.router)
 app.include_router(remediation_routes.router)
@@ -150,7 +186,14 @@ async def login_submit(request: Request, username: str = Form(...), password: st
         username=str(auth_user["username"]),
     )
     response = RedirectResponse(url="/", status_code=302)
-    response.set_cookie(key=SESSION_COOKIE_NAME, value=token, httponly=True, max_age=86400 * 7, samesite="lax")
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=_is_https_request(request),
+        max_age=86400 * 7,
+        samesite="lax",
+    )
     return response
 
 
@@ -206,7 +249,14 @@ async def login_2fa_submit(request: Request, preauth_token: str = Form(...), tot
         username=verified_user,
     )
     response = RedirectResponse(url="/", status_code=302)
-    response.set_cookie(key=SESSION_COOKIE_NAME, value=token, httponly=True, max_age=86400 * 7, samesite="lax")
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=_is_https_request(request),
+        max_age=86400 * 7,
+        samesite="lax",
+    )
     return response
 
 

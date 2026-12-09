@@ -139,6 +139,7 @@
             <button class="tab-btn" data-tab="contenedores" title="Contenedores Docker y Logs" onclick="switchTab('contenedores')">🐳 Contenedores <span class="tab-count">{{ running_containers }}/{{ total_containers }}</span></button>
             <button class="tab-btn" data-tab="respaldos" title="Respaldos Verificados, Restore-Test, age y Nube" onclick="switchTab('respaldos')">💾 Respaldos</button>
             <button class="tab-btn" data-tab="amenazas" title="Guardián Activo: Firewall, Fuerza Bruta SSH/Odoo e Integridad" onclick="switchTab('amenazas')">🚨 Guardián</button>
+            <button class="tab-btn" data-tab="postura" title="Puertos Expuestos, Hardening SSH, Trivy CVEs y CrowdSec CTI" onclick="switchTab('postura')">🔒 Postura y CVEs</button>
             <button class="tab-btn" data-tab="salud" title="Uptime 1 min, Certificados SSL y Escáner Web/DNS" onclick="switchTab('salud')">🩺 Salud y SSL</button>
             <button class="tab-btn" data-tab="cumplimiento" title="Cumplimiento Normativo (Ley 1581 / ISO 27001) y Antivirus Filestore" onclick="switchTab('cumplimiento')">📋 Cumplimiento</button>
             <button class="tab-btn" data-tab="clientes" title="Administrador de Clientes, Bases Vinculadas y Perfiles de Usuario" onclick="switchTab('clientes')">👥 Clientes</button>
@@ -969,6 +970,121 @@
                 </div>
             </div>
         </section>
+
+        <section id="tab-postura" class="tab-panel">
+            <div class="toolbar">
+                <div class="toolbar-left">
+                    <h2 class="section-title">Postura de Seguridad del Servidor, SSH, CVEs (Trivy) & CrowdSec</h2>
+                </div>
+                <div class="toolbar-right">
+                    <button class="btn-secondary" style="min-height:36px;padding:0.42rem 0.85rem;" onclick="fetchHardeningOverview()">🔄 Actualizar</button>
+                    <button class="btn-sso" id="btnTrivyScan" style="min-height:36px;padding:0.42rem 0.95rem;" onclick="triggerTrivyScan(this)">🔍 Escanear CVEs (Trivy)</button>
+                </div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">🌐 Puertos Expuestos</span><span class="pill" id="hdPortsRiskPill">--</span></div>
+                    <div class="kpi-value" id="hdPortsPublicVal">--</div>
+                    <div class="kpi-sub" id="hdPortsSub">Escuchando en interfaces públicas (0.0.0.0 / ::)</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">🔑 Hardening OpenSSH</span><span class="pill" id="hdSshPill">--</span></div>
+                    <div class="kpi-value" id="hdSshScoreVal">-- / 100</div>
+                    <div class="kpi-sub" id="hdSshSub">Auditoría de sshd_config y políticas de acceso</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">🧪 CVEs en Contenedores</span><span class="pill" id="hdTrivyStatusPill">--</span></div>
+                    <div class="kpi-value" id="hdTrivyCountsVal">--</div>
+                    <div class="kpi-sub" id="hdTrivySub">Vulnerabilidades Críticas / Altas detectadas por Trivy</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-head"><span class="kpi-label">🛡️ CrowdSec CTI</span><span class="pill" id="csStatusPill">--</span></div>
+                    <div class="kpi-value" id="csDecisionsVal">--</div>
+                    <div class="kpi-sub" id="csStatusSub">Motor comportamental y bloqueo colaborativo anti-agentes IA</div>
+                </div>
+            </div>
+
+            <div class="proc-panel" style="margin-bottom:1.4rem;">
+                <div class="proc-toolbar">
+                    <strong style="color:var(--sos-secondary);font-size:0.93rem;">🌐 Vigía de Puertos en Escucha (Host)</strong>
+                </div>
+                <div class="table-scroll" style="max-height:310px;">
+                    <table class="proc-table">
+                        <thead>
+                            <tr><th>Proto</th><th>Dirección</th><th>Puerto</th><th>Proceso (PID)</th><th>Ámbito</th><th>Riesgo / Nota</th></tr>
+                        </thead>
+                        <tbody id="hdPortsTbody">
+                            <tr><td colspan="6" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Cargando puertos...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="proc-panel" style="margin-bottom:1.4rem;">
+                <div class="proc-toolbar">
+                    <strong style="color:var(--sos-secondary);font-size:0.93rem;">🔑 Auditoría de Endurecimiento OpenSSH</strong>
+                </div>
+                <div class="table-scroll" style="max-height:300px;">
+                    <table class="proc-table">
+                        <thead>
+                            <tr><th>Directiva</th><th>Control</th><th>Valor Actual</th><th>Estado</th><th>Recomendación</th></tr>
+                        </thead>
+                        <tbody id="hdSshTbody">
+                            <tr><td colspan="5" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Cargando auditoría SSH...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="proc-panel" style="margin-bottom:1.4rem;">
+                <div class="proc-toolbar">
+                    <strong style="color:var(--sos-secondary);font-size:0.93rem;">🧪 Vulnerabilidades en Imágenes Docker (Trivy — HIGH / CRITICAL)</strong>
+                </div>
+                <div class="table-scroll" style="max-height:380px;">
+                    <table class="proc-table">
+                        <thead>
+                            <tr><th>Imagen Docker</th><th>Contenedores</th><th>Críticas</th><th>Altas</th><th>Principales CVEs</th></tr>
+                        </thead>
+                        <tbody id="hdTrivyTbody">
+                            <tr><td colspan="5" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Pulse "Escanear CVEs (Trivy)" para auditar las imágenes activas.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="proc-panel">
+                <div class="proc-toolbar">
+                    <div class="toolbar-left">
+                        <strong style="color:var(--sos-secondary);font-size:0.93rem;">🛡️ CrowdSec — Decisiones Activas y Alertas Comportamentales</strong>
+                        <span class="pill" id="csModeBadge">--</span>
+                    </div>
+                    <div class="toolbar-right" style="gap:0.45rem;">
+                        <input type="text" id="csBanIp" class="search-input" style="width:170px;padding:0.38rem 0.7rem;" placeholder="IP a banear...">
+                        <select id="csBanDur" style="padding:0.38rem 0.6rem;border-radius:8px;border:1.5px solid var(--border-color);font-size:0.78rem;background:#fff;">
+                            <option value="4h">4 horas</option>
+                            <option value="24h">24 horas</option>
+                            <option value="168h">7 días</option>
+                        </select>
+                        <button class="btn-secondary" style="min-height:34px;padding:0.32rem 0.75rem;color:#b91c1c;" onclick="submitCrowdsecBan()">🚫 Banear en CrowdSec</button>
+                    </div>
+                </div>
+                <div id="csInstallHint" style="display:none;padding:0.95rem 1.25rem;background:#fffbeb;border-bottom:1px solid var(--border-color);font-size:0.8rem;color:#92400e;">
+                    CrowdSec aún no está activo en este servidor. Para habilitar el motor comportamental + CTI colaborativa ejecuta:
+                    <code style="background:#fef3c7;padding:2px 6px;border-radius:4px;">docker compose --profile crowdsec up -d</code>
+                </div>
+                <div class="table-scroll" style="max-height:300px;">
+                    <table class="proc-table">
+                        <thead>
+                            <tr><th>IP / Rango</th><th>Origen</th><th>Escenario / Motivo</th><th>Duración restante</th><th>Acción</th></tr>
+                        </thead>
+                        <tbody id="csDecisionsTbody">
+                            <tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">Cargando decisiones de CrowdSec...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
     </main>
 
     <div class="modal-backdrop" id="clientEditModal">
@@ -1387,6 +1503,7 @@
             if (tabName === 'monitoreo') fetchMonitoring();
             if (tabName === 'respaldos') fetchBackupsOverview();
             if (tabName === 'amenazas') fetchGuardOverview();
+            if (tabName === 'postura') fetchHardeningOverview();
             if (tabName === 'salud') fetchHealthOverview();
             if (tabName === 'cumplimiento') fetchComplianceOverview();
             if (tabName === 'clientes') fetchClientsOverview();
@@ -3584,6 +3701,151 @@
             const d = await res.json().catch(() => ({ok: false, message: 'Error'}));
             if (!res.ok || !d.ok) alert(d.message || d.detail || 'Error');
             await fetchClientsOverview();
+        }
+
+        async function fetchHardeningOverview() {
+            try {
+                const res = await fetch('/api/hardening/overview');
+                if (!res.ok) return;
+                const d = await res.json();
+                const ports = d.ports || {};
+                const ssh = d.ssh || {};
+                const trivy = d.trivy || {};
+
+                document.getElementById('hdPortsPublicVal').innerText = `${ports.public_count ?? 0} públicos`;
+                document.getElementById('hdPortsSub').innerText = `${ports.total_count ?? 0} puertos totales en escucha • ${ports.warning_count ?? 0} no estándar`;
+                const pPill = document.getElementById('hdPortsRiskPill');
+                pPill.innerText = (ports.risky_count || 0) > 0 ? `${ports.risky_count} críticos` : 'Sin críticos';
+                pPill.className = (ports.risky_count || 0) > 0 ? 'pill pill-stopped' : 'pill pill-running';
+
+                const plist = ports.ports || [];
+                const pTbody = document.getElementById('hdPortsTbody');
+                pTbody.innerHTML = plist.length ? plist.map(p => {
+                    const scopeBadge = p.scope === 'public' ? '<span class="pill" style="background:rgba(245,158,11,0.18);color:#92400e;">PÚBLICO</span>' : '<span class="pill pill-running">LOCAL</span>';
+                    const riskBadge = p.risk === 'critical'
+                        ? `<span class="pill pill-stopped">CRÍTICO</span> ${escHtml(p.reason)}`
+                        : (p.risk === 'warning' ? `<span class="pill" style="background:rgba(245,158,11,0.18);color:#92400e;">REVISAR</span> ${escHtml(p.reason)}` : '<span class="pill pill-running">OK</span>');
+                    return `<tr><td><code>${escHtml(p.proto)}</code></td><td><code>${escHtml(p.address)}</code></td><td><strong>${p.port}</strong></td><td>${escHtml(p.process)} <span style="color:var(--sos-muted);font-size:0.72rem;">(${p.pid || '-'})</span></td><td>${scopeBadge}</td><td style="font-size:0.77rem;">${riskBadge}</td></tr>`;
+                }).join('') : '<tr><td colspan="6" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">Sin puertos detectados.</td></tr>';
+
+                const sshScore = ssh.score ?? 0;
+                document.getElementById('hdSshScoreVal').innerText = ssh.ok ? `${sshScore} / 100` : 'N/A';
+                document.getElementById('hdSshSub').innerText = (ssh.files && ssh.files.length) ? `Archivos: ${ssh.files.join(', ')}` : (ssh.error || 'Sin sshd_config');
+                const sPill = document.getElementById('hdSshPill');
+                sPill.innerText = sshScore >= 85 ? 'Óptimo' : (sshScore >= 60 ? 'Mejorable' : 'Riesgo');
+                sPill.className = sshScore >= 85 ? 'pill pill-running' : (sshScore >= 60 ? 'pill' : 'pill pill-stopped');
+
+                const sChecks = ssh.checks || [];
+                document.getElementById('hdSshTbody').innerHTML = sChecks.length ? sChecks.map(c => {
+                    const st = c.status === 'pass' ? '<span class="pill pill-running">ÓPTIMO</span>' : (c.status === 'fail' ? '<span class="pill pill-stopped">CRÍTICO</span>' : '<span class="pill" style="background:rgba(245,158,11,0.18);color:#92400e;">MEJORAR</span>');
+                    return `<tr><td><code>${escHtml(c.key)}</code></td><td><strong>${escHtml(c.title)}</strong></td><td><code>${escHtml(c.current)}</code></td><td>${st}</td><td style="font-size:0.77rem;color:#4e4640;">${escHtml(c.recommendation)}</td></tr>`;
+                }).join('') : '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">No se pudo auditar OpenSSH.</td></tr>';
+
+                const tPill = document.getElementById('hdTrivyStatusPill');
+                const tVal = document.getElementById('hdTrivyCountsVal');
+                const tSub = document.getElementById('hdTrivySub');
+                const tTbody = document.getElementById('hdTrivyTbody');
+                const last = trivy.last_scan;
+                if (!trivy.available) {
+                    tPill.className = 'pill'; tPill.innerText = 'No instalado';
+                    tVal.innerText = 'Trivy N/A';
+                    tSub.innerText = 'Reconstruya la imagen Docker para incluir Trivy.';
+                } else if (trivy.scanning) {
+                    tPill.className = 'pill'; tPill.innerText = 'Escaneando...';
+                    tVal.innerText = 'En curso...';
+                    tSub.innerText = 'Analizando imágenes activas en segundo plano.';
+                } else if (last && last.ok) {
+                    tVal.innerText = `${last.total_critical ?? 0} Crít. / ${last.total_high ?? 0} Altas`;
+                    tPill.className = (last.total_critical || 0) > 0 ? 'pill pill-stopped' : 'pill pill-running';
+                    tPill.innerText = `${last.images_scanned ?? 0} imágenes`;
+                    tSub.innerText = `Último escaneo: ${fmtTs(last.scanned_at)}`;
+                    const imgs = last.images || [];
+                    tTbody.innerHTML = imgs.length ? imgs.map(im => {
+                        const cves = (im.top_cves || []).slice(0, 5).map(v => `<span class="pill ${v.severity === 'CRITICAL' ? 'pill-stopped' : ''}" style="margin:2px;font-size:0.7rem;" title="${escHtml(v.pkg)} ${escHtml(v.installed)} -> ${escHtml(v.fixed)}: ${escHtml(v.title)}">${escHtml(v.id)}</span>`).join(' ');
+                        return `<tr><td><strong><code>${escHtml(im.image)}</code></strong></td><td style="font-size:0.76rem;">${escHtml((im.containers || []).join(', '))}</td><td><span class="pill ${im.critical > 0 ? 'pill-stopped' : 'pill-running'}">${im.critical}</span></td><td><span class="pill">${im.high}</span></td><td>${cves || (im.error ? '<span style="color:#991b1b;">' + escHtml(im.error) + '</span>' : '<span style="color:#065f46;">Sin CVEs HIGH/CRITICAL</span>')}</td></tr>`;
+                    }).join('') : '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">No hay contenedores en ejecución para escanear.</td></tr>';
+                } else {
+                    tPill.className = 'pill'; tPill.innerText = 'Pendiente';
+                    tVal.innerText = 'Sin escanear';
+                    tSub.innerText = 'Pulse "Escanear CVEs (Trivy)" para analizar imágenes Docker.';
+                }
+            } catch (e) {}
+            fetchCrowdsecOverview();
+        }
+
+        async function triggerTrivyScan(btn) {
+            const orig = btn.innerText;
+            btn.disabled = true; btn.innerText = '⏳ Iniciando Trivy...';
+            try {
+                const res = await fetch('/api/hardening/trivy/scan', {method: 'POST'});
+                const d = await res.json().catch(() => ({}));
+                alert(d.message || 'Escaneo iniciado.');
+                fetchHardeningOverview();
+            } finally { btn.disabled = false; btn.innerText = orig; }
+        }
+
+        async function fetchCrowdsecOverview() {
+            try {
+                const res = await fetch('/api/crowdsec/overview');
+                if (!res.ok) return;
+                const cs = await res.json();
+                const pill = document.getElementById('csStatusPill');
+                const val = document.getElementById('csDecisionsVal');
+                const sub = document.getElementById('csStatusSub');
+                const badge = document.getElementById('csModeBadge');
+                const hint = document.getElementById('csInstallHint');
+                const tbody = document.getElementById('csDecisionsTbody');
+
+                if (!cs.installed) {
+                    pill.className = 'pill'; pill.innerText = 'Inactivo';
+                    val.innerText = 'No instalado';
+                    sub.innerText = 'Disponible en 1 comando (--profile crowdsec)';
+                    badge.innerText = 'Sin agente';
+                    hint.style.display = 'block';
+                    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">CrowdSec no está ejecutándose en este servidor.</td></tr>';
+                    return;
+                }
+                hint.style.display = 'none';
+                pill.className = 'pill pill-running'; pill.innerText = 'ACTIVO';
+                val.innerText = `${cs.decisions_count ?? 0} bloqueos`;
+                sub.innerText = `${cs.collections_count ?? 0} colecciones • ${(cs.alerts || []).length} alertas recientes`;
+                badge.innerText = `${cs.mode || 'activo'}${cs.version ? ' • ' + cs.version : ''}`;
+
+                const decs = cs.decisions || [];
+                tbody.innerHTML = decs.length ? decs.map(d => `
+                    <tr>
+                        <td><strong><code>${escHtml(d.ip)}</code></strong></td>
+                        <td><span class="pill ${d.origin === 'CAPI' ? 'pill-version' : ''}">${escHtml(d.origin)}</span></td>
+                        <td style="font-size:0.77rem;">${escHtml(d.scenario)}</td>
+                        <td style="font-size:0.76rem;">${escHtml(d.duration)}</td>
+                        <td><button class="btn-secondary" style="min-height:26px;padding:0.15rem 0.55rem;font-size:0.73rem;" onclick="removeCrowdsecBan('${escHtml(d.ip)}')">Desbanear</button></td>
+                    </tr>`).join('') : '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">Sin decisiones de bloqueo activas en CrowdSec.</td></tr>';
+            } catch (e) {}
+        }
+
+        async function submitCrowdsecBan() {
+            const ip = (document.getElementById('csBanIp').value || '').trim();
+            const duration = document.getElementById('csBanDur').value || '4h';
+            if (!ip) return;
+            const res = await fetch('/api/crowdsec/decisions/add', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ip, duration, reason: 'Bloqueo manual desde Panel'})
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok || !d.ok) alert(d.message || 'Error baneando IP en CrowdSec');
+            else document.getElementById('csBanIp').value = '';
+            fetchCrowdsecOverview();
+        }
+
+        async function removeCrowdsecBan(ip) {
+            if (!confirm(`¿Eliminar bloqueo en CrowdSec para ${ip}?`)) return;
+            await fetch('/api/crowdsec/decisions/delete', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ip})
+            });
+            fetchCrowdsecOverview();
         }
 
         document.addEventListener('DOMContentLoaded', () => {

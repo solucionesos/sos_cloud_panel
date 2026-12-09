@@ -97,10 +97,36 @@ def _send_telegram(cfg: Dict[str, Any], text: str) -> None:
             raise RuntimeError(f"Telegram HTTP {resp.status}")
 
 
+def _validate_public_webhook_url(url: str) -> None:
+    """Protección anti-SSRF (OWASP A10): bloquea esquemas inseguros e IPs privadas/loopback/IMDS."""
+    import ipaddress
+    import socket
+
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise RuntimeError("URL de Webhook inválida (solo se permite http/https).")
+    host = parsed.hostname.strip().lower()
+    if host in ("localhost", "metadata.google.internal", "169.254.169.254"):
+        raise RuntimeError("URL de Webhook bloqueada por política anti-SSRF.")
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except Exception as exc:
+        raise RuntimeError(f"No se pudo resolver el host del Webhook: {exc}") from exc
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip_obj = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if ip_obj.is_loopback or ip_obj.is_private or ip_obj.is_link_local or ip_obj.is_multicast or ip_obj.is_reserved:
+            raise RuntimeError(f"Webhook bloqueado por política anti-SSRF (IP interna/reservada: {addr}).")
+
+
 def _send_webhook(cfg: Dict[str, Any], event_payload: Dict[str, Any]) -> None:
     url = cfg.get("webhook_url", "").strip()
     if not url:
         raise RuntimeError("Falta URL de Webhook.")
+    _validate_public_webhook_url(url)
     body = json.dumps(event_payload, ensure_ascii=False).encode("utf-8")
     headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": "SOS-Cloud-Panel/2.0"}
     secret = cfg.get("webhook_secret", "").strip()
