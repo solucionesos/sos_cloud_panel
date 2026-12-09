@@ -420,9 +420,12 @@ def _inspect_image_compose_meta(client: docker.DockerClient) -> Dict[str, Dict[s
         labels = cfg.get("Labels") or {}
         wdir = str(labels.get("com.docker.compose.project.working_dir") or "").strip()
         svc = str(labels.get("com.docker.compose.service") or "").strip()
+        cfg_files_raw = str(labels.get("com.docker.compose.project.config_files") or "").strip()
+        cfg_files = [p.strip() for p in cfg_files_raw.split(",") if p.strip().startswith("/")]
         entry = meta.setdefault(img, {
             "containers": [],
             "compose_dir": "",
+            "compose_files": [],
             "compose_services": [],
             "is_self_panel": False,
         })
@@ -431,6 +434,8 @@ def _inspect_image_compose_meta(client: docker.DockerClient) -> Dict[str, Dict[s
             entry["is_self_panel"] = True
         if wdir and not entry["compose_dir"]:
             entry["compose_dir"] = wdir
+        if cfg_files and not entry["compose_files"]:
+            entry["compose_files"] = cfg_files
         if svc and svc not in entry["compose_services"]:
             entry["compose_services"].append(svc)
     return meta
@@ -660,16 +665,21 @@ def run_image_autofix(image: str) -> Dict[str, Any]:
         _autofix_state["strategy"] = strategy
         _autofix_state["last_message"] = f"Ejecutando {strategy} en {wdir} ({', '.join(services)})..."
 
+        compose_base = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "docker", "compose", "--project-directory", wdir]
+        for cf in (info.get("compose_files") or []):
+            if cf.startswith("/") and os.path.isfile("/hostfs" + cf):
+                compose_base += ["-f", cf]
+
         if strategy == "pull":
-            cmd1 = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "docker", "compose", "--project-directory", wdir, "pull"] + services
+            cmd1 = compose_base + ["pull"] + services
         else:
-            cmd1 = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "docker", "compose", "--project-directory", wdir, "build", "--pull", "--no-cache"] + services
+            cmd1 = compose_base + ["build", "--pull", "--no-cache"] + services
 
         r1 = subprocess.run(cmd1, capture_output=True, text=True, timeout=600, check=False)
         if r1.returncode != 0:
             raise RuntimeError(f"Error en docker compose {strategy}: {((r1.stderr or '') + (r1.stdout or '')).strip()[-280:]}")
 
-        cmd2 = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "docker", "compose", "--project-directory", wdir, "up", "-d"] + services
+        cmd2 = compose_base + ["up", "-d"] + services
         r2 = subprocess.run(cmd2, capture_output=True, text=True, timeout=180, check=False)
         if r2.returncode != 0:
             raise RuntimeError(f"Error recreando contenedor: {((r2.stderr or '') + (r2.stdout or '')).strip()[-280:]}")
