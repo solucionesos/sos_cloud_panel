@@ -24,9 +24,15 @@ USERNAME_RE = re.compile(r"^[a-zA-Z0-9._@-]{2,120}$")
 
 
 def _is_panel_admin(request: Request) -> bool:
-    import main as panel_main
-
-    return panel_main.is_authenticated(request) and not panel_main.is_client_user(request)
+    try:
+        import rbac  # type: ignore
+        rbac.require_admin(request)
+        return True
+    except ImportError:
+        import main as panel_main
+        return panel_main.is_authenticated(request)
+    except HTTPException:
+        return False
 
 
 def _get_sosia_pg_conn():
