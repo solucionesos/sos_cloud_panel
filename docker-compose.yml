@@ -9,7 +9,8 @@ services:
       - SYS_ADMIN
       - SYS_PTRACE
     security_opt:
-      - no-new-privileges:true
+      - apparmor:unconfined
+      - seccomp:unconfined
     env_file:
       - .env
     ports:
