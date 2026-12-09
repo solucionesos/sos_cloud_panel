@@ -144,6 +144,16 @@
         .lic-mod-item span { font-size: 0.77rem; font-weight: 600; display: block; color: var(--sos-dark); }
         .lic-mod-item small { font-size: 0.69rem; color: var(--sos-muted); }
         .lic-section-label { font-size: 0.82rem; font-weight: 700; color: var(--sos-secondary); margin: 0.35rem 0 0.1rem; }
+        .lic-subtabs { display: flex; gap: 0.55rem; flex-wrap: wrap; margin-bottom: 1.15rem; padding: 0.45rem; background: #fff; border: 1px solid var(--border-color); border-radius: 12px; }
+        .lic-subtab-btn { border: 1.5px solid transparent; background: transparent; color: var(--sos-muted); font-weight: 600; font-size: 0.83rem; padding: 0.5rem 0.95rem; border-radius: 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 0.5rem; transition: all 0.15s; font-family: inherit; }
+        .lic-subtab-btn:hover { color: var(--sos-secondary); background: rgba(81, 52, 77, 0.05); }
+        .lic-subtab-btn.active { background: var(--sos-secondary); color: #fff; border-color: var(--sos-secondary); }
+        .lic-subtab-btn .lic-cnt { font-size: 0.7rem; padding: 0.1rem 0.45rem; border-radius: 99px; background: rgba(0,0,0,0.08); }
+        .lic-subtab-btn.active .lic-cnt { background: rgba(255,255,255,0.22); color: #fff; }
+        .lic-subpanel { display: none; }
+        .lic-subpanel.active { display: block; }
+        .lic-quota-bar { height: 8px; background: #ede7e2; border-radius: 99px; overflow: hidden; margin-top: 0.35rem; }
+        .lic-quota-fill { height: 100%; border-radius: 99px; transition: width 0.25s; }
         @media (max-width: 960px) {
             aside.sidebar { position: fixed; top: 0; left: 0; height: 100vh; width: 260px !important; transform: translateX(-100%); box-shadow: 0 12px 32px rgba(0,0,0,0.3); z-index: 95; }
             aside.sidebar.mobile-open { transform: translateX(0); }
@@ -1166,16 +1176,76 @@
         <section id="tab-licencias" class="tab-panel">
             <div class="section-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
                 <div>
-                    <h2>📱 Licencias SOS Comercial</h2>
-                    <p style="font-size:0.78rem;color:var(--sos-muted);margin-top:0.15rem;">Gestión de Empresas, Planes Modulares, Odoo Multi-Versión y Branding · Endpoint app Android: <code>POST /api/sos-comercial/bootstrap</code></p>
-                </div>
-                <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-                    <button class="btn-secondary" style="min-height:36px;padding:0.42rem 0.85rem;" onclick="loadSosLicenses()">🔄 Actualizar</button>
-                    <button class="btn-sso" style="min-height:36px;padding:0.42rem 0.95rem;" onclick="openSosLicenseModal()">+ Nueva Licencia</button>
+                    <h2>📱 Licencias SOS — Centro Unificado de Apps</h2>
+                    <p style="font-size:0.78rem;color:var(--sos-muted);margin-top:0.15rem;">Administración centralizada de licencias, cuotas y accesos de todas las aplicaciones SOS</p>
                 </div>
             </div>
-            <div id="sosLicensesGrid" class="lic-grid">
-                <div class="lic-empty">Cargando licencias SOS Comercial...</div>
+
+            <div class="lic-subtabs">
+                <button type="button" class="lic-subtab-btn active" data-lic-app="sosia" onclick="switchLicApp('sosia')">
+                    🤖 SoSIA (Asistente IA) <span class="lic-cnt" id="licCountSosia">--</span>
+                </button>
+                <button type="button" class="lic-subtab-btn" data-lic-app="comercial" onclick="switchLicApp('comercial')">
+                    📱 SOS Comercial (Android) <span class="lic-cnt" id="licCountComercial">--</span>
+                </button>
+            </div>
+
+            <!-- SUB-PANEL: SOSIA -->
+            <div id="licSub-sosia" class="lic-subpanel active">
+                <div class="summary-grid" style="margin-bottom:1.15rem;">
+                    <div class="summary-card">
+                        <div class="summary-label">Licencias SoSIA</div>
+                        <div class="summary-val" id="sosiaKpiActive">--</div>
+                        <div class="summary-sub" id="sosiaKpiTotalSub">Consultando postgres16_central...</div>
+                    </div>
+                    <div class="summary-card">
+                        <div class="summary-label">Tokens Usados (Ciclo)</div>
+                        <div class="summary-val" id="sosiaKpiTokens">--</div>
+                        <div class="summary-sub">Consumo acumulado actual</div>
+                    </div>
+                    <div class="summary-card">
+                        <div class="summary-label">Con Cuota Mensual</div>
+                        <div class="summary-val" id="sosiaKpiLimited">--</div>
+                        <div class="summary-sub">Empresas con límite de tokens</div>
+                    </div>
+                    <div class="summary-card">
+                        <div class="summary-label">Alertas de Cuota (&ge;80%)</div>
+                        <div class="summary-val" id="sosiaKpiAlerts">--</div>
+                        <div class="summary-sub">Próximas o en límite</div>
+                    </div>
+                </div>
+
+                <div class="proc-toolbar" style="background:#fff;border:1px solid var(--border-color);border-radius:12px;margin-bottom:1rem;flex-wrap:wrap;gap:0.65rem;">
+                    <div class="toolbar-left" style="flex-wrap:wrap;">
+                        <input type="text" id="sosiaSearchInput" class="search-input" style="width:260px;padding:0.42rem 0.75rem;" placeholder="Buscar empresa o usuario SoSIA..." oninput="renderSosiaTenants()">
+                        <span style="font-size:0.75rem;color:var(--sos-muted);">Base: <code>postgres16_central / sosia</code></span>
+                    </div>
+                    <div class="toolbar-right" style="gap:0.5rem;">
+                        <button class="btn-secondary" style="min-height:36px;padding:0.4rem 0.85rem;" onclick="loadSosiaTenants()">🔄 Actualizar</button>
+                        <button class="btn-sso" style="min-height:36px;padding:0.4rem 0.95rem;" onclick="openSosiaModal()">+ Nueva Licencia SoSIA</button>
+                    </div>
+                </div>
+
+                <div id="sosiaTenantsGrid" class="lic-grid">
+                    <div class="lic-empty">Cargando licencias de SoSIA...</div>
+                </div>
+            </div>
+
+            <!-- SUB-PANEL: SOS COMERCIAL -->
+            <div id="licSub-comercial" class="lic-subpanel">
+                <div class="proc-toolbar" style="background:#fff;border:1px solid var(--border-color);border-radius:12px;margin-bottom:1rem;flex-wrap:wrap;gap:0.65rem;">
+                    <div class="toolbar-left" style="flex-wrap:wrap;">
+                        <strong style="color:var(--sos-secondary);font-size:0.9rem;">Empresas SOS Comercial</strong>
+                        <span style="font-size:0.75rem;color:var(--sos-muted);">Endpoint app Android: <code>POST /api/sos-comercial/bootstrap</code></span>
+                    </div>
+                    <div class="toolbar-right" style="gap:0.5rem;">
+                        <button class="btn-secondary" style="min-height:36px;padding:0.4rem 0.85rem;" onclick="loadSosLicenses()">🔄 Actualizar</button>
+                        <button class="btn-sso" style="min-height:36px;padding:0.4rem 0.95rem;" onclick="openSosLicenseModal()">+ Nueva Licencia Comercial</button>
+                    </div>
+                </div>
+                <div id="sosLicensesGrid" class="lic-grid">
+                    <div class="lic-empty">Cargando licencias SOS Comercial...</div>
+                </div>
             </div>
         </section>
         {% endif %}
@@ -1183,6 +1253,89 @@
     </div>
 
     {% if enable_sos_comercial_licensing %}
+    <div class="modal-backdrop" id="sosiaLicenseModal">
+        <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:740px;max-height:90vh;">
+            <div class="modal-header" style="background:var(--sos-secondary);color:#fff;">
+                <strong id="sosiaModalTitle">🤖 Nueva Licencia SoSIA</strong>
+                <button type="button" class="btn-close" style="min-height:32px;padding:0.3rem 0.75rem;" onclick="closeSosiaModal()">✕</button>
+            </div>
+            <form id="sosiaLicenseForm" onsubmit="saveSosiaTenant(event)" style="padding:1.2rem;overflow-y:auto;display:flex;flex-direction:column;gap:0.75rem;font-family:'Poppins',sans-serif;font-size:0.82rem;">
+                <div id="sosiaFormError" style="display:none;background:#fee2e2;color:#991b1b;padding:0.6rem 0.85rem;border-radius:8px;font-size:0.8rem;"></div>
+                <input type="hidden" id="sosiaId">
+
+                <div class="fold-body-grid" style="margin-bottom:0;">
+                    <div class="field-group"><label>Usuario de Acceso *:</label><input id="sosiaUsername" placeholder="Ej: empresa_xyz" required></div>
+                    <div class="field-group"><label id="sosiaPwLabel">Contraseña *:</label><input id="sosiaPassword" type="password" placeholder="Mínimo 6 caracteres"></div>
+                    <div class="field-group"><label>Nombre de la Empresa *:</label><input id="sosiaCompanyName" placeholder="Ej: Empresa S.A.S." required></div>
+                    <div class="field-group">
+                        <label>Rol:</label>
+                        <select id="sosiaRole">
+                            <option value="user">Usuario / Empresa</option>
+                            <option value="admin">Administrador SoSIA</option>
+                        </select>
+                    </div>
+                    <div class="field-group">
+                        <label>Estado de Licencia:</label>
+                        <select id="sosiaActive">
+                            <option value="true">Activa</option>
+                            <option value="false">Suspendida</option>
+                        </select>
+                    </div>
+                    <div class="field-group"><label>Día de Corte Mensual (1-31):</label><input id="sosiaCutoffDay" type="number" min="1" max="31" value="1"></div>
+                </div>
+
+                <div class="lic-section-label">Cuota Mensual de Tokens IA</div>
+                <div class="fold-body-grid" style="margin-bottom:0;">
+                    <div class="field-group">
+                        <label>Límite de Tokens (0 = Ilimitado):</label>
+                        <input id="sosiaTokenLimit" type="number" min="0" step="50000" value="1000000">
+                    </div>
+                    <div class="field-group" style="justify-content:flex-end;">
+                        <label>Presets rápidos:</label>
+                        <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+                            <button type="button" class="btn-secondary" style="min-height:30px;padding:0.2rem 0.55rem;font-size:0.72rem;" onclick="document.getElementById('sosiaTokenLimit').value=0">Ilimitado</button>
+                            <button type="button" class="btn-secondary" style="min-height:30px;padding:0.2rem 0.55rem;font-size:0.72rem;" onclick="document.getElementById('sosiaTokenLimit').value=500000">500K</button>
+                            <button type="button" class="btn-secondary" style="min-height:30px;padding:0.2rem 0.55rem;font-size:0.72rem;" onclick="document.getElementById('sosiaTokenLimit').value=1000000">1M</button>
+                            <button type="button" class="btn-secondary" style="min-height:30px;padding:0.2rem 0.55rem;font-size:0.72rem;" onclick="document.getElementById('sosiaTokenLimit').value=2000000">2M</button>
+                            <button type="button" class="btn-secondary" style="min-height:30px;padding:0.2rem 0.55rem;font-size:0.72rem;" onclick="document.getElementById('sosiaTokenLimit').value=5000000">5M</button>
+                        </div>
+                    </div>
+                </div>
+                <label style="display:flex;align-items:center;gap:0.5rem;font-weight:600;cursor:pointer;font-size:0.79rem;">
+                    <input type="checkbox" id="sosiaSharedPool" style="width:auto;accent-color:var(--sos-primary);" checked> Compartir cuota de tokens entre usuarios de la misma empresa (Shared Pool)
+                </label>
+
+                <div class="lic-section-label">Conexión Odoo y MCP</div>
+                <div class="fold-body-grid" style="margin-bottom:0;">
+                    <div class="field-group"><label>URL Odoo:</label><input id="sosiaOdooUrl" placeholder="https://cliente.solucionesos.com"></div>
+                    <div class="field-group">
+                        <label>Versión Odoo:</label>
+                        <select id="sosiaOdooVersion">
+                            <option value="15">Odoo 15</option>
+                            <option value="16">Odoo 16</option>
+                            <option value="17">Odoo 17</option>
+                            <option value="18" selected>Odoo 18</option>
+                            <option value="19">Odoo 19</option>
+                        </select>
+                    </div>
+                    <div class="field-group"><label>MCP Endpoint:</label><input id="sosiaMcpEndpoint" placeholder="https://.../mcp"></div>
+                    <div class="field-group"><label id="sosiaMcpTokenLabel">MCP Bearer Token (opcional):</label><input id="sosiaMcpToken" type="password" placeholder="Dejar vacío para conservar actual"></div>
+                </div>
+
+                <div class="lic-section-label">Modelo IA (Opcional — vacío usa valor por defecto)</div>
+                <div class="fold-body-grid" style="margin-bottom:0;">
+                    <div class="field-group"><label>Modelo LLM:</label><input id="sosiaLlmModel" placeholder="Ej: gpt-4o-mini"></div>
+                    <div class="field-group"><label>LLM Base URL:</label><input id="sosiaLlmBaseUrl" placeholder="https://api.openai.com/v1"></div>
+                </div>
+
+                <div style="display:flex;justify-content:flex-end;gap:0.6rem;padding-top:0.8rem;border-top:1px solid var(--border-color);">
+                    <button type="button" class="btn-secondary" onclick="closeSosiaModal()">Cancelar</button>
+                    <button type="submit" class="btn-sso">Guardar Licencia SoSIA</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <div class="modal-backdrop" id="sosLicenseModal">
         <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:760px;max-height:90vh;">
             <div class="modal-header" style="background:var(--sos-secondary);color:#fff;">
@@ -1706,7 +1859,7 @@
             if (tabName === 'cumplimiento') fetchComplianceOverview();
             if (tabName === 'clientes') fetchClientsOverview();
             if (tabName === 'auditoria') refreshSecurityTab();
-            if (tabName === 'licencias' && typeof loadSosLicenses === 'function') loadSosLicenses();
+            if (tabName === 'licencias' && typeof initUnifiedLicensesTab === 'function') initUnifiedLicensesTab();
         }
         function toggleFold(itemEl) { itemEl.classList.toggle('open'); }
         function toggleAllFold(listSelector, expand) {
@@ -4188,6 +4341,231 @@
         }
 
         {% if enable_sos_comercial_licensing %}
+        let currentLicApp = localStorage.getItem('sos_lic_app') || 'sosia';
+        let sosiaTenantsCache = [];
+
+        function initUnifiedLicensesTab() {
+            switchLicApp(currentLicApp, false);
+            loadSosiaTenants();
+            loadSosLicenses();
+        }
+
+        function switchLicApp(appKey, reload = true) {
+            currentLicApp = appKey;
+            localStorage.setItem('sos_lic_app', appKey);
+            document.querySelectorAll('.lic-subtab-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.licApp === appKey);
+            });
+            document.querySelectorAll('.lic-subpanel').forEach(p => {
+                p.classList.toggle('active', p.id === 'licSub-' + appKey);
+            });
+            if (reload) {
+                if (appKey === 'sosia') loadSosiaTenants();
+                if (appKey === 'comercial') loadSosLicenses();
+            }
+        }
+
+        function fmtNum(n) {
+            return Number(n || 0).toLocaleString('es-CO');
+        }
+
+        async function loadSosiaTenants() {
+            const grid = document.getElementById('sosiaTenantsGrid');
+            try {
+                const res = await fetch('/api/sos-licenses/sosia/tenants');
+                const json = await res.json();
+                if (!json.ok || !json.available) {
+                    document.getElementById('licCountSosia').textContent = '0';
+                    if (grid) grid.innerHTML = `<div class="lic-empty"><h3>SoSIA no disponible</h3><p style="margin-top:0.4rem;">${escHtml(json.message || 'No se encontró la base de datos sosia en PostgreSQL central.')}</p></div>`;
+                    return;
+                }
+                sosiaTenantsCache = json.data || [];
+                const s = json.summary || {};
+                document.getElementById('licCountSosia').textContent = s.total ?? sosiaTenantsCache.length;
+                document.getElementById('sosiaKpiActive').textContent = `${s.active ?? 0} / ${s.total ?? 0}`;
+                document.getElementById('sosiaKpiTotalSub').textContent = `${s.suspended ?? 0} suspendida(s)`;
+                document.getElementById('sosiaKpiTokens').textContent = fmtNum(s.total_tokens_used ?? 0);
+                document.getElementById('sosiaKpiLimited').textContent = s.with_limit ?? 0;
+                document.getElementById('sosiaKpiAlerts').textContent = s.near_limit ?? 0;
+                renderSosiaTenants();
+            } catch (e) {
+                if (grid) grid.innerHTML = '<div class="lic-empty">Error consultando las licencias de SoSIA.</div>';
+            }
+        }
+
+        function renderSosiaTenants() {
+            const grid = document.getElementById('sosiaTenantsGrid');
+            if (!grid) return;
+            const q = (document.getElementById('sosiaSearchInput')?.value || '').trim().toLowerCase();
+            const list = sosiaTenantsCache.filter(t =>
+                !q || (t.username || '').toLowerCase().includes(q) || (t.company_name || '').toLowerCase().includes(q) || (t.odoo_url || '').toLowerCase().includes(q)
+            );
+            if (!list.length) {
+                grid.innerHTML = '<div class="lic-empty"><h3>Sin licencias SoSIA encontradas</h3><p style="margin-top:0.4rem;">Crea una nueva licencia o ajusta el filtro de búsqueda.</p></div>';
+                return;
+            }
+            grid.innerHTML = list.map(t => {
+                const statusClass = t.active ? 'pill-running' : 'pill-stopped';
+                const statusLabel = t.active ? 'ACTIVA' : 'SUSPENDIDA';
+                const hasLimit = t.token_limit > 0;
+                const pct = hasLimit ? Math.min(100, t.usage_pct || 0) : 0;
+                const barColor = !hasLimit ? '#3b82f6' : (pct >= 90 ? '#dc2626' : (pct >= 70 ? '#d97706' : '#10b981'));
+                const quotaLabel = hasLimit
+                    ? `${fmtNum(t.total_tokens)} / ${fmtNum(t.token_limit)} tokens (${t.usage_pct}%)`
+                    : `${fmtNum(t.total_tokens)} tokens usados · Ilimitado`;
+                const toggleLbl = t.active ? '⏸️ Suspender' : '▶️ Activar';
+                const delBtn = t.username !== 'admin'
+                    ? `<button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.55rem;font-size:0.73rem;background:#fee2e2;color:#991b1b;" onclick="deleteSosiaTenant(${t.id}, '${escHtml(t.username)}')">🗑️</button>`
+                    : '';
+                return `
+                <div class="lic-card">
+                    <div class="lic-card-head">
+                        <div>
+                            <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.25rem;">
+                                <span class="lic-code-badge" style="margin-bottom:0;">@${escHtml(t.username)}</span>
+                                <span class="lic-chip ${t.role === 'admin' ? 'on' : ''}">${t.role === 'admin' ? 'ADMIN' : 'EMPRESA'}</span>
+                            </div>
+                            <h3 style="font-size:1rem;color:var(--sos-secondary);">${escHtml(t.company_name)}</h3>
+                        </div>
+                        <span class="pill ${statusClass}">${statusLabel}</span>
+                    </div>
+                    <div>
+                        <div style="display:flex;justify-content:space-between;font-size:0.75rem;color:var(--sos-dark);font-weight:600;">
+                            <span>Cuota IA</span>
+                            <span>${quotaLabel}</span>
+                        </div>
+                        <div class="lic-quota-bar">
+                            <div class="lic-quota-fill" style="width:${hasLimit ? pct : 100}%;background:${barColor};opacity:${hasLimit ? 1 : 0.35};"></div>
+                        </div>
+                    </div>
+                    <div class="lic-meta-list">
+                        <div><strong>Odoo:</strong> ${t.odoo_url ? escHtml(t.odoo_url) : '<em>Sin configurar</em>'} (v${escHtml(t.odoo_version)})</div>
+                        <div><strong>Corte:</strong> Día ${t.billing_cutoff_day} · <strong>Pool compartido:</strong> ${t.shared_pool ? 'Sí' : 'No'} · <strong>Último reset:</strong> ${t.last_reset_date ? escHtml(t.last_reset_date) : '—'}</div>
+                        <div><strong>Modelo IA:</strong> ${t.llm_model ? escHtml(t.llm_model) : 'Por defecto'} · <strong>MCP:</strong> ${t.mcp_endpoint ? (t.has_mcp_token ? 'Configurado (con token)' : 'Configurado') : 'Por defecto'}</div>
+                    </div>
+                    <div class="lic-card-actions" style="flex-wrap:wrap;">
+                        <button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.6rem;font-size:0.73rem;" onclick="editSosiaTenant(${t.id})">✏️ Editar</button>
+                        <button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.6rem;font-size:0.73rem;" onclick="resetSosiaQuota(${t.id}, '${escHtml(t.username)}')">🔄 Reiniciar Cuota</button>
+                        <button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.6rem;font-size:0.73rem;" onclick="toggleSosiaTenant(${t.id}, '${escHtml(t.username)}', ${t.active})">${toggleLbl}</button>
+                        ${delBtn}
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function openSosiaModal() {
+            document.getElementById('sosiaFormError').style.display = 'none';
+            document.getElementById('sosiaId').value = '';
+            document.getElementById('sosiaModalTitle').textContent = '🤖 Nueva Licencia SoSIA';
+            document.getElementById('sosiaLicenseForm').reset();
+            document.getElementById('sosiaPwLabel').textContent = 'Contraseña *:';
+            document.getElementById('sosiaPassword').required = true;
+            document.getElementById('sosiaPassword').placeholder = 'Mínimo 6 caracteres';
+            document.getElementById('sosiaMcpTokenLabel').textContent = 'MCP Bearer Token (opcional):';
+            document.getElementById('sosiaTokenLimit').value = 1000000;
+            document.getElementById('sosiaCutoffDay').value = 1;
+            document.getElementById('sosiaSharedPool').checked = true;
+            document.getElementById('sosiaLicenseModal').classList.add('active');
+        }
+
+        function editSosiaTenant(id) {
+            const t = sosiaTenantsCache.find(x => x.id === id);
+            if (!t) return;
+            document.getElementById('sosiaFormError').style.display = 'none';
+            document.getElementById('sosiaId').value = t.id;
+            document.getElementById('sosiaModalTitle').textContent = '✏️ Editar Licencia SoSIA · @' + t.username;
+            document.getElementById('sosiaUsername').value = t.username;
+            document.getElementById('sosiaPassword').value = '';
+            document.getElementById('sosiaPassword').required = false;
+            document.getElementById('sosiaPwLabel').textContent = 'Nueva Contraseña (opcional):';
+            document.getElementById('sosiaPassword').placeholder = 'Dejar vacío para conservar actual';
+            document.getElementById('sosiaCompanyName').value = t.company_name;
+            document.getElementById('sosiaRole').value = t.role;
+            document.getElementById('sosiaActive').value = t.active ? 'true' : 'false';
+            document.getElementById('sosiaCutoffDay').value = t.billing_cutoff_day;
+            document.getElementById('sosiaTokenLimit').value = t.token_limit;
+            document.getElementById('sosiaSharedPool').checked = !!t.shared_pool;
+            document.getElementById('sosiaOdooUrl').value = t.odoo_url || '';
+            document.getElementById('sosiaOdooVersion').value = t.odoo_version || '18';
+            document.getElementById('sosiaMcpEndpoint').value = t.mcp_endpoint || '';
+            document.getElementById('sosiaMcpToken').value = '';
+            document.getElementById('sosiaMcpTokenLabel').textContent = t.has_mcp_token
+                ? 'MCP Bearer Token (configurado — dejar vacío para conservar):'
+                : 'MCP Bearer Token (opcional):';
+            document.getElementById('sosiaLlmModel').value = t.llm_model || '';
+            document.getElementById('sosiaLlmBaseUrl').value = t.llm_base_url || '';
+            document.getElementById('sosiaLicenseModal').classList.add('active');
+        }
+
+        function closeSosiaModal() {
+            document.getElementById('sosiaLicenseModal').classList.remove('active');
+        }
+
+        async function saveSosiaTenant(ev) {
+            ev.preventDefault();
+            const errBox = document.getElementById('sosiaFormError');
+            errBox.style.display = 'none';
+            const id = document.getElementById('sosiaId').value;
+            const payload = {
+                username: document.getElementById('sosiaUsername').value.trim(),
+                password: document.getElementById('sosiaPassword').value,
+                company_name: document.getElementById('sosiaCompanyName').value.trim(),
+                role: document.getElementById('sosiaRole').value,
+                active: document.getElementById('sosiaActive').value === 'true',
+                billing_cutoff_day: parseInt(document.getElementById('sosiaCutoffDay').value, 10) || 1,
+                token_limit: parseInt(document.getElementById('sosiaTokenLimit').value, 10) || 0,
+                shared_pool: document.getElementById('sosiaSharedPool').checked,
+                odoo_url: document.getElementById('sosiaOdooUrl').value.trim(),
+                odoo_version: document.getElementById('sosiaOdooVersion').value,
+                mcp_endpoint: document.getElementById('sosiaMcpEndpoint').value.trim(),
+                mcp_token: document.getElementById('sosiaMcpToken').value.trim(),
+                llm_model: document.getElementById('sosiaLlmModel').value.trim(),
+                llm_base_url: document.getElementById('sosiaLlmBaseUrl').value.trim(),
+            };
+            const url = id ? `/api/sos-licenses/sosia/tenants/${id}` : '/api/sos-licenses/sosia/tenants';
+            const method = id ? 'PUT' : 'POST';
+            const res = await fetch(url, {
+                method,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                errBox.textContent = data.detail || 'Error al guardar la licencia SoSIA.';
+                errBox.style.display = 'block';
+                return;
+            }
+            closeSosiaModal();
+            await loadSosiaTenants();
+        }
+
+        async function toggleSosiaTenant(id, username, currentlyActive) {
+            const act = currentlyActive ? 'suspender' : 'activar';
+            if (!confirm(`¿Desea ${act} la licencia SoSIA de "@${username}"?`)) return;
+            const res = await fetch(`/api/sos-licenses/sosia/tenants/${id}/toggle`, { method: 'POST' });
+            if (res.ok) await loadSosiaTenants();
+        }
+
+        async function resetSosiaQuota(id, username) {
+            if (!confirm(`¿Reiniciar a 0 los tokens consumidos de "@${username}"?`)) return;
+            const res = await fetch(`/api/sos-licenses/sosia/tenants/${id}/reset-quota`, { method: 'POST' });
+            const d = await res.json().catch(() => ({}));
+            if (res.ok) {
+                alert(d.message || 'Cuota reiniciada.');
+                await loadSosiaTenants();
+            } else {
+                alert(d.detail || 'Error reiniciando cuota.');
+            }
+        }
+
+        async function deleteSosiaTenant(id, username) {
+            if (!confirm(`¿Eliminar definitivamente la licencia SoSIA "@${username}"?`)) return;
+            const res = await fetch(`/api/sos-licenses/sosia/tenants/${id}`, { method: 'DELETE' });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok) alert(d.detail || 'Error eliminando licencia.');
+            else await loadSosiaTenants();
+        }
+
         const SOS_LIC_PRESETS = {
             basic: { catalog: true, pricelists: false, customers: true, create_customers: false, visits_gps: true, visit_photos: false, routes: false, orders: false, payments_portfolio: false, whatsapp_receipts: false },
             standard: { catalog: true, pricelists: false, customers: true, create_customers: true, visits_gps: true, visit_photos: false, routes: true, orders: true, payments_portfolio: false, whatsapp_receipts: true },
@@ -4202,6 +4580,8 @@
                 if (!res.ok) throw new Error('Error consultando licencias');
                 const json = await res.json();
                 sosLicensesCache = json.data || [];
+                const cntEl = document.getElementById('licCountComercial');
+                if (cntEl) cntEl.textContent = sosLicensesCache.length;
                 renderSosLicenses();
             } catch (e) {
                 if (grid) grid.innerHTML = '<div class="lic-empty">No se pudieron cargar las licencias SOS Comercial.</div>';

@@ -99,8 +99,10 @@ ENABLE_SOS_COMERCIAL_LICENSING = (
 )
 if ENABLE_SOS_COMERCIAL_LICENSING:
     import sos_comercial_licensing  # noqa: E402
+    import sosia_licensing  # noqa: E402
 
     app.include_router(sos_comercial_licensing.router)
+    app.include_router(sosia_licensing.router)
 
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
