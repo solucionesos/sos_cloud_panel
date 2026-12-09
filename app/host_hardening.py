@@ -610,6 +610,67 @@ def run_trivy_scan() -> Dict[str, Any]:
         _trivy_lock.release()
 
 
+def _apply_overlay_hardening(image: str) -> Tuple[bool, str]:
+    """Aplica una capa final no destructiva sobre la imagen local (sin modificar Dockerfile ni Git):
+    - Actualiza paquetes OS (apk upgrade / apt-get upgrade).
+    - En imágenes Node cuyo CMD/Entrypoint no usa npm, elimina el CLI npm/npx/corepack (elimina CVEs de tar/cross-spawn/brace-expansion).
+    - Si el CMD usa npm, actualiza npm@latest.
+    Preserva exactamente el USER, WORKDIR, ENV, CMD y ENTRYPOINT originales.
+    """
+    client = None
+    try:
+        client = docker.from_env()
+        img_obj = client.images.get(image)
+        cfg = (img_obj.attrs or {}).get("Config") or {}
+        orig_user = str(cfg.get("User") or "").strip()
+        cmd_tokens = " ".join((cfg.get("Entrypoint") or []) + (cfg.get("Cmd") or [])).lower()
+    except Exception as exc:
+        return False, f"No se pudo inspeccionar '{image}': {exc}"
+    finally:
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    uses_npm_runtime = any(tok in cmd_tokens for tok in ("npm ", "npx ", "/npm", "/npx"))
+    if uses_npm_runtime:
+        node_step = "if command -v npm >/dev/null 2>&1; then npm install -g npm@latest >/dev/null 2>&1 && npm cache clean --force >/dev/null 2>&1 || true; fi"
+    else:
+        node_step = "if [ -d /usr/local/lib/node_modules/npm ]; then rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /usr/local/lib/node_modules/corepack /usr/local/bin/corepack 2>/dev/null || true; fi"
+
+    os_step = (
+        "if command -v apk >/dev/null 2>&1; then apk upgrade --no-cache >/dev/null 2>&1 || true; "
+        "elif command -v apt-get >/dev/null 2>&1; then DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1 && "
+        "DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -qq --no-install-recommends >/dev/null 2>&1 && "
+        "rm -rf /var/lib/apt/lists/* || true; fi"
+    )
+
+    df_lines = [f"FROM {image}"]
+    if orig_user and orig_user not in ("root", "0", "0:0"):
+        df_lines.append("USER root")
+    df_lines.append(f"RUN {os_step} && {node_step}")
+    if orig_user and orig_user not in ("root", "0", "0:0"):
+        df_lines.append(f"USER {orig_user}")
+    dockerfile_content = "\n".join(df_lines) + "\n"
+
+    try:
+        res = subprocess.run(
+            ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "docker", "build", "-q", "-t", image, "-"],
+            input=dockerfile_content,
+            text=True,
+            capture_output=True,
+            timeout=240,
+            check=False,
+        )
+        if res.returncode == 0:
+            action_desc = "OS upgrade + npm@latest" if uses_npm_runtime else "OS upgrade + limpieza CLI npm/npx"
+            return True, action_desc
+        return False, ((res.stderr or "") + (res.stdout or "")).strip()[-180:]
+    except Exception as exc:
+        return False, str(exc)[:180]
+
+
 def run_image_autofix(image: str) -> Dict[str, Any]:
     """Ejecuta Auto-Fix (pull o build --pull --no-cache) sobre una imagen Docker y la re-escanea con Trivy."""
     if not _autofix_lock.acquire(blocking=False):
@@ -679,7 +740,20 @@ def run_image_autofix(image: str) -> Dict[str, Any]:
         if r1.returncode != 0:
             raise RuntimeError(f"Error en docker compose {strategy}: {((r1.stderr or '') + (r1.stdout or '')).strip()[-280:]}")
 
-        cmd2 = compose_base + ["up", "-d"] + services
+        hardening_note = ""
+        if strategy == "rebuild":
+            _autofix_state["last_message"] = f"Aplicando capa de hardening (OS + limpieza npm/npx) sobre '{actual_image}'..."
+            # Detectar nombre de imagen recién construida (Compose v2 puede usar '-' en vez de '_')
+            candidate_imgs = [actual_image]
+            if "_" in actual_image:
+                candidate_imgs.insert(0, actual_image.replace("_", "-"))
+            for cand in candidate_imgs:
+                ok_ov, ov_msg = _apply_overlay_hardening(cand)
+                if ok_ov:
+                    hardening_note = f" + hardening ({ov_msg})"
+                    break
+
+        cmd2 = compose_base + ["up", "-d", "--no-build"] + services if strategy == "rebuild" else compose_base + ["up", "-d"] + services
         r2 = subprocess.run(cmd2, capture_output=True, text=True, timeout=180, check=False)
         if r2.returncode != 0:
             raise RuntimeError(f"Error recreando contenedor: {((r2.stderr or '') + (r2.stdout or '')).strip()[-280:]}")
@@ -714,7 +788,7 @@ def run_image_autofix(image: str) -> Dict[str, Any]:
             storage.set_setting(TRIVY_CACHE_KEY, json.dumps(cached))
 
         msg = (
-            f"Auto-Fix ({strategy}) completado en '{post_image}'. "
+            f"Auto-Fix ({strategy}{hardening_note}) completado en '{post_image}'. "
             f"Ahora: {new_scan.get('fixable_critical', 0)} Crít. corregibles / {new_scan.get('fixable_high', 0)} Altas corregibles."
         )
         _autofix_state.update({"running": False, "finished_at": int(time.time()), "last_ok": True, "last_message": msg})
