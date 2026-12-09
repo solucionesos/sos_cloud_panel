@@ -1,12 +1,14 @@
-"""Motor de Postura del Host Anti-Agentes IA:
-- Vigía de puertos expuestos (0.0.0.0 / :: vs 127.0.0.1) con detección de puertos riesgosos.
-- Auditoría de hardening de OpenSSH (/etc/ssh/sshd_config + sshd_config.d).
-- Escáner de vulnerabilidades (CVEs) en imágenes Docker activas mediante Trivy (Apache-2.0).
+"""Motor de Postura del Host y Auto-Fix Anti-Agentes IA:
+- Vigía de puertos expuestos reales del host (nsenter -> ss -tulnpH, fallback psutil).
+- Auditoría y Auto-Fix 1-Clic de OpenSSH (/etc/ssh/sshd_config + protección anti-lockout).
+- Escáner inteligente de CVEs en imágenes Docker con Trivy (separando Corregibles vs EOL).
+- Auto-Fix 1-Clic de imágenes Docker (docker compose pull / build --pull --no-cache + re-escaneo).
 """
 import glob
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -21,7 +23,19 @@ import storage
 
 _logger = logging.getLogger("sos_hardening")
 _trivy_lock = threading.Lock()
+_autofix_lock = threading.Lock()
 TRIVY_CACHE_KEY = "hardening_trivy_last_scan"
+SAFE_SERVICE_RE = re.compile(r"^[A-Za-z0-9_.\-]+$")
+
+_autofix_state: Dict[str, Any] = {
+    "running": False,
+    "image": "",
+    "strategy": "",
+    "started_at": 0,
+    "finished_at": 0,
+    "last_ok": None,
+    "last_message": "",
+}
 
 RISKY_PUBLIC_PORTS: Dict[int, str] = {
     21: "FTP sin cifrado",
@@ -50,28 +64,58 @@ def _proc_name(pid: Optional[int]) -> str:
         return str(pid)
 
 
-def scan_exposed_ports() -> Dict[str, Any]:
-    """Enumera puertos TCP/UDP en escucha y clasifica exposición pública vs local."""
+def _split_addr_port(raw: str) -> Tuple[str, int]:
+    s = raw.strip()
+    if s.startswith("[") and "]:" in s:
+        host, p = s[1:].rsplit("]:", 1)
+    elif ":" in s:
+        host, p = s.rsplit(":", 1)
+    else:
+        return s, 0
+    host = host.split("%", 1)[0]
+    try:
+        return host, int(p)
+    except ValueError:
+        return host, 0
+
+
+def _scan_ports_via_host_ss() -> Optional[List[Dict[str, Any]]]:
+    """Lee sockets en escucha directamente del network namespace del host (PID 1)."""
+    cmd = ["nsenter", "-t", "1", "-m", "-n", "--", "ss", "-tulnpH"]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=8, check=False)
+        if res.returncode != 0:
+            return None
+    except Exception:
+        return None
+
     items: List[Dict[str, Any]] = []
     seen: Set[Tuple[str, str, int]] = set()
-    try:
-        conns = psutil.net_connections(kind="inet")
-    except Exception as exc:
-        return {"ok": False, "error": str(exc), "ports": [], "public_count": 0, "risky_count": 0}
-
-    for c in conns:
-        is_tcp = c.type == socket.SOCK_STREAM
-        if is_tcp and c.status != psutil.CONN_LISTEN:
+    for line in (res.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) < 5:
             continue
-        if not c.laddr:
+        proto = parts[0].upper()
+        if proto.startswith("TCP"):
+            proto = "TCP"
+        elif proto.startswith("UDP"):
+            proto = "UDP"
+        local_raw = parts[4]
+        ip, port = _split_addr_port(local_raw)
+        if port <= 0:
             continue
-        ip = str(c.laddr.ip or "")
-        port = int(c.laddr.port)
-        proto = "TCP" if is_tcp else "UDP"
         key = (proto, ip, port)
         if key in seen:
             continue
         seen.add(key)
+
+        proc_str = "-"
+        pid_val = 0
+        rest = " ".join(parts[6:]) if len(parts) > 6 else ""
+        m_proc = re.search(r'\("([^"]+)",pid=(\d+)', rest)
+        if m_proc:
+            proc_str = m_proc.group(1)
+            pid_val = int(m_proc.group(2))
 
         is_local = ip in ("127.0.0.1", "::1") or ip.startswith("127.")
         is_public = not is_local
@@ -88,18 +132,71 @@ def scan_exposed_ports() -> Dict[str, Any]:
             "proto": proto,
             "address": ip or "*",
             "port": port,
-            "pid": c.pid or 0,
-            "process": _proc_name(c.pid),
+            "pid": pid_val,
+            "process": proc_str,
             "scope": "public" if is_public else "local",
             "risk": risk,
             "reason": risk_reason,
         })
+    return items
+
+
+def scan_exposed_ports() -> Dict[str, Any]:
+    """Enumera puertos TCP/UDP en escucha del host y clasifica exposición pública vs local."""
+    items = _scan_ports_via_host_ss()
+    source = "host_ss"
+
+    if items is None:
+        source = "psutil"
+        items = []
+        seen: Set[Tuple[str, str, int]] = set()
+        try:
+            conns = psutil.net_connections(kind="inet")
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "ports": [], "public_count": 0, "risky_count": 0}
+
+        for c in conns:
+            is_tcp = c.type == socket.SOCK_STREAM
+            if is_tcp and c.status != psutil.CONN_LISTEN:
+                continue
+            if not c.laddr:
+                continue
+            ip = str(c.laddr.ip or "")
+            port = int(c.laddr.port)
+            proto = "TCP" if is_tcp else "UDP"
+            key = (proto, ip, port)
+            if key in seen:
+                continue
+            seen.add(key)
+
+            is_local = ip in ("127.0.0.1", "::1") or ip.startswith("127.")
+            is_public = not is_local
+            risk_reason = RISKY_PUBLIC_PORTS.get(port, "") if is_public else ""
+            if is_public and risk_reason:
+                risk = "critical"
+            elif is_public and port not in EXPECTED_PUBLIC_PORTS:
+                risk = "warning"
+                risk_reason = "Puerto no estándar escuchando en interfaz pública"
+            else:
+                risk = "ok"
+
+            items.append({
+                "proto": proto,
+                "address": ip or "*",
+                "port": port,
+                "pid": c.pid or 0,
+                "process": _proc_name(c.pid),
+                "scope": "public" if is_public else "local",
+                "risk": risk,
+                "reason": risk_reason,
+            })
 
     rank = {"critical": 0, "warning": 1, "ok": 2}
     items.sort(key=lambda x: (rank.get(x["risk"], 9), 0 if x["scope"] == "public" else 1, x["port"]))
 
     return {
         "ok": True,
+        "source": source,
         "ports": items,
         "total_count": len(items),
         "public_count": sum(1 for x in items if x["scope"] == "public"),
@@ -114,7 +211,6 @@ def _parse_sshd_directives() -> Tuple[Dict[str, str], List[str]]:
     if os.path.isfile(main_cfg):
         files.append(main_cfg)
     drop_ins = sorted(glob.glob("/hostfs/etc/ssh/sshd_config.d/*.conf"))
-    # En OpenSSH, la primera coincidencia gana; los Include suelen ir al inicio en Ubuntu 22/24
     ordered = drop_ins + files
     directives: Dict[str, str] = {}
     read_files: List[str] = []
@@ -140,11 +236,33 @@ def _parse_sshd_directives() -> Tuple[Dict[str, str], List[str]]:
     return directives, read_files
 
 
+def has_valid_ssh_authorized_keys() -> Tuple[bool, List[str]]:
+    """Verifica que exista al menos una llave pública SSH configurada (protección anti-lockout)."""
+    found_in: List[str] = []
+    patterns = ["/hostfs/root/.ssh/authorized_keys", "/hostfs/home/*/.ssh/authorized_keys"]
+    valid_prefixes = ("ssh-ed25519 ", "ssh-rsa ", "ecdsa-sha2-", "sk-ssh-ed25519")
+    for pat in patterns:
+        for path in glob.glob(pat):
+            if not os.path.isfile(path):
+                continue
+            try:
+                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    for ln in f:
+                        s = ln.strip()
+                        if s and not s.startswith("#") and any(p in s for p in valid_prefixes):
+                            found_in.append(path.replace("/hostfs", ""))
+                            break
+            except Exception:
+                continue
+    return bool(found_in), found_in
+
+
 def audit_ssh_config() -> Dict[str, Any]:
     """Audita el endurecimiento de OpenSSH en el servidor host (0–100)."""
     directives, files = _parse_sshd_directives()
+    has_keys, key_files = has_valid_ssh_authorized_keys()
     if not files:
-        return {"ok": False, "score": 0, "checks": [], "files": [], "error": "No se encontró /etc/ssh/sshd_config"}
+        return {"ok": False, "score": 0, "checks": [], "files": [], "has_ssh_keys": has_keys, "key_files": key_files, "error": "No se encontró /etc/ssh/sshd_config"}
 
     checks: List[Dict[str, Any]] = []
     score = 0
@@ -161,7 +279,6 @@ def audit_ssh_config() -> Dict[str, Any]:
             "recommendation": rec,
         })
 
-    # 1. PermitRootLogin (25 pts)
     prl = directives.get("permitrootlogin", "prohibit-password (default)").lower()
     if prl == "no":
         add_check("PermitRootLogin", "Acceso SSH directo como root deshabilitado", "pass", 25, 25, prl, "Óptimo.")
@@ -170,21 +287,18 @@ def audit_ssh_config() -> Dict[str, Any]:
     else:
         add_check("PermitRootLogin", "Acceso SSH root con contraseña habilitado", "fail", 0, 25, prl, "CRÍTICO: Configure 'PermitRootLogin no'.")
 
-    # 2. PasswordAuthentication (25 pts)
     pa = directives.get("passwordauthentication", "yes (default)").lower()
     if pa == "no":
         add_check("PasswordAuthentication", "Autenticación SSH por contraseña deshabilitada", "pass", 25, 25, pa, "Óptimo (solo llaves SSH).")
     else:
-        add_check("PasswordAuthentication", "Autenticación SSH por contraseña activa", "fail", 0, 25, pa, "Deshabilite contraseñas ('PasswordAuthentication no') y use llaves Ed25519.")
+        add_check("PasswordAuthentication", "Autenticación SSH por contraseña activa", "fail", 0, 25, pa, "Deshabilite contraseñas ('PasswordAuthentication no') si ya usa llaves SSH.")
 
-    # 3. PermitEmptyPasswords (15 pts)
     pep = directives.get("permitemptypasswords", "no (default)").lower()
     if pep.startswith("no"):
         add_check("PermitEmptyPasswords", "Contraseñas vacías bloqueadas", "pass", 15, 15, pep, "Óptimo.")
     else:
         add_check("PermitEmptyPasswords", "Contraseñas vacías permitidas", "fail", 0, 15, pep, "CRÍTICO: Configure 'PermitEmptyPasswords no'.")
 
-    # 4. MaxAuthTries (15 pts)
     mat_raw = directives.get("maxauthtries", "6 (default)")
     try:
         mat_num = int(str(mat_raw).split()[0])
@@ -197,14 +311,12 @@ def audit_ssh_config() -> Dict[str, Any]:
     else:
         add_check("MaxAuthTries", "Demasiados intentos por conexión SSH", "warn", 5, 15, str(mat_raw), "Reduzca a 'MaxAuthTries 3'.")
 
-    # 5. X11Forwarding (10 pts)
     x11 = directives.get("x11forwarding", "no (default)").lower()
     if x11.startswith("no"):
         add_check("X11Forwarding", "X11Forwarding deshabilitado", "pass", 10, 10, x11, "Óptimo.")
     else:
         add_check("X11Forwarding", "X11Forwarding habilitado innecesariamente", "warn", 0, 10, x11, "Configure 'X11Forwarding no'.")
 
-    # 6. PubkeyAuthentication (10 pts)
     pka = directives.get("pubkeyauthentication", "yes (default)").lower()
     if pka.startswith("yes"):
         add_check("PubkeyAuthentication", "Autenticación por llave pública habilitada", "pass", 10, 10, pka, "Óptimo.")
@@ -215,8 +327,66 @@ def audit_ssh_config() -> Dict[str, Any]:
         "ok": True,
         "score": min(100, score),
         "files": files,
+        "has_ssh_keys": has_keys,
+        "key_files": key_files,
         "checks": checks,
     }
+
+
+def apply_ssh_hardening(disable_password_auth: bool = False) -> Tuple[bool, str]:
+    """Aplica endurecimiento reversible de OpenSSH vía /etc/ssh/sshd_config.d/00-sos-hardening.conf con validación sshd -t."""
+    if disable_password_auth:
+        has_keys, _ = has_valid_ssh_authorized_keys()
+        if not has_keys:
+            return False, "BLOQUEADO (anti-lockout): No se detectó ninguna llave pública en authorized_keys. Agregue primero su llave SSH antes de desactivar contraseñas."
+
+    lines = [
+        "# Gestionado por SOS Panel — Hardening OpenSSH",
+        "PermitRootLogin no",
+        "PermitEmptyPasswords no",
+        "MaxAuthTries 3",
+        "X11Forwarding no",
+        "PubkeyAuthentication yes",
+    ]
+    if disable_password_auth:
+        lines.append("PasswordAuthentication no")
+        lines.append("KbdInteractiveAuthentication no")
+
+    content = "\n".join(lines) + "\n"
+    dropin = "/etc/ssh/sshd_config.d/00-sos-hardening.conf"
+
+    try:
+        subprocess.run(["nsenter", "-t", "1", "-m", "-n", "--", "mkdir", "-p", "/etc/ssh/sshd_config.d"], capture_output=True, timeout=6, check=False)
+        w = subprocess.run(
+            ["nsenter", "-t", "1", "-m", "-n", "--", "tee", dropin],
+            input=content,
+            text=True,
+            capture_output=True,
+            timeout=8,
+            check=False,
+        )
+        if w.returncode != 0:
+            return False, f"No se pudo escribir {dropin}: {(w.stderr or '').strip()[:200]}"
+
+        t = subprocess.run(["nsenter", "-t", "1", "-m", "-n", "--", "sshd", "-t"], capture_output=True, text=True, timeout=8, check=False)
+        if t.returncode != 0:
+            subprocess.run(["nsenter", "-t", "1", "-m", "-n", "--", "rm", "-f", dropin], capture_output=True, timeout=6, check=False)
+            return False, f"sshd -t rechazó la configuración (rollback aplicado): {(t.stderr or '').strip()[:220]}"
+
+        r = subprocess.run(
+            ["nsenter", "-t", "1", "-m", "-n", "--", "sh", "-c", "systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || service ssh reload"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if r.returncode != 0:
+            return False, f"Configuración guardada en {dropin}, pero falló reload de sshd: {(r.stderr or '').strip()[:200]}"
+
+        mode_txt = "solo llaves SSH (contraseñas desactivadas)" if disable_password_auth else "PermitRootLogin=no, X11=no, MaxAuthTries=3 (contraseña conservada)"
+        return True, f"OpenSSH endurecido y recargado correctamente ({mode_txt})."
+    except Exception as exc:
+        return False, str(exc)[:220]
 
 
 def is_trivy_available() -> bool:
@@ -234,61 +404,158 @@ def get_cached_trivy_scan() -> Optional[Dict[str, Any]]:
         return None
 
 
-def _scan_single_image_trivy(image: str) -> Dict[str, Any]:
+def get_autofix_status() -> Dict[str, Any]:
+    return dict(_autofix_state)
+
+
+def _inspect_image_compose_meta(client: docker.DockerClient) -> Dict[str, Dict[str, Any]]:
+    """Mapea cada imagen Docker en ejecución a sus contenedores, directorio Compose y estrategia Auto-Fix."""
+    meta: Dict[str, Dict[str, Any]] = {}
+    panel_name = os.environ.get("PANEL_CONTAINER_NAME", "sos_cloud_panel")
+    for c in client.containers.list(filters={"status": "running"}):
+        cfg = c.attrs.get("Config") or {}
+        img = str(cfg.get("Image") or c.attrs.get("Image") or "").strip()
+        if not img:
+            continue
+        labels = cfg.get("Labels") or {}
+        wdir = str(labels.get("com.docker.compose.project.working_dir") or "").strip()
+        svc = str(labels.get("com.docker.compose.service") or "").strip()
+        entry = meta.setdefault(img, {
+            "containers": [],
+            "compose_dir": "",
+            "compose_services": [],
+            "is_self_panel": False,
+        })
+        entry["containers"].append(c.name)
+        if c.name == panel_name or "sos_cloud_panel" in c.name or "sos_server_panel" in c.name:
+            entry["is_self_panel"] = True
+        if wdir and not entry["compose_dir"]:
+            entry["compose_dir"] = wdir
+        if svc and svc not in entry["compose_services"]:
+            entry["compose_services"].append(svc)
+    return meta
+
+
+def _detect_autofix_strategy(image: str, info: Dict[str, Any], fixable_crit: int, fixable_high: int, total_crit: int, total_high: int) -> Tuple[str, str]:
+    if info.get("is_self_panel"):
+        return "self_update", "Usar botón '⬆️ Actualizar Panel' en la barra superior"
+    if fixable_crit == 0 and fixable_high == 0 and (total_crit > 0 or total_high > 0):
+        return "eol", "Sin parches disponibles en el OS base (imagen EOL); mitigar con CrowdSec o migrar versión"
+    wdir = info.get("compose_dir") or ""
+    svcs = info.get("compose_services") or []
+    if not wdir or not svcs:
+        return "manual", "Contenedor sin etiquetas Docker Compose; actualizar manualmente"
+
+    # Revisar si el docker-compose.yml construye localmente (build:) o hace pull de registry
+    host_compose = os.path.join("/hostfs", wdir.lstrip("/"), "docker-compose.yml")
+    has_build = False
+    if os.path.isfile(host_compose):
+        try:
+            txt = open(host_compose, "r", encoding="utf-8", errors="ignore").read()
+            if re.search(r"^\s*build\s*:", txt, re.MULTILINE):
+                has_build = True
+        except Exception:
+            pass
+    # Si la imagen no tiene tag explícito con ':' ni registry '/' suele ser construida localmente
+    is_local_img = (":" not in image and "/" not in image) or (has_build and "/" not in image)
+    if is_local_img:
+        return "rebuild", f"Reconstruir con capas base actualizadas (docker compose build --pull --no-cache)"
+    return "pull", f"Descargar últimos parches oficiales de '{image}' (docker compose pull && up -d)"
+
+
+def _scan_single_image_trivy(image: str, meta_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     cmd = [
         "trivy", "image",
         "--format", "json",
+        "--scanners", "vuln",
         "--severity", "HIGH,CRITICAL",
         "--quiet",
         "--no-progress",
-        "--timeout", "120s",
+        "--timeout", "300s",
         image,
     ]
+    info = meta_info or {}
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=135, check=False)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=320, check=False)
         if res.returncode != 0 and not (res.stdout or "").strip().startswith("{"):
             return {
                 "image": image,
                 "ok": False,
                 "critical": 0,
                 "high": 0,
+                "fixable_critical": 0,
+                "fixable_high": 0,
                 "top_cves": [],
-                "error": (res.stderr or f"exit {res.returncode}")[:200],
+                "containers": info.get("containers") or [],
+                "compose_dir": info.get("compose_dir") or "",
+                "compose_services": info.get("compose_services") or [],
+                "autofix_strategy": "none",
+                "autofix_note": "Error durante escaneo Trivy",
+                "error": (res.stderr or f"exit {res.returncode}")[:220],
             }
         payload = json.loads(res.stdout or "{}")
-        crit = 0
-        high = 0
-        top_cves: List[Dict[str, str]] = []
+        crit = high = fix_crit = fix_high = 0
+        all_cves: List[Dict[str, Any]] = []
         seen_ids: Set[str] = set()
         for r in (payload.get("Results") or []):
             for v in (r.get("Vulnerabilities") or []):
                 sev = str(v.get("Severity") or "").upper()
+                fixed_v = str(v.get("FixedVersion") or "").strip()
+                is_fixable = bool(fixed_v and fixed_v != "-")
                 if sev == "CRITICAL":
                     crit += 1
+                    if is_fixable:
+                        fix_crit += 1
                 elif sev == "HIGH":
                     high += 1
+                    if is_fixable:
+                        fix_high += 1
                 vid = str(v.get("VulnerabilityID") or "")
-                if vid and vid not in seen_ids and len(top_cves) < 12:
+                if vid and vid not in seen_ids:
                     seen_ids.add(vid)
-                    top_cves.append({
+                    all_cves.append({
                         "id": vid,
                         "severity": sev,
                         "pkg": str(v.get("PkgName") or ""),
                         "installed": str(v.get("InstalledVersion") or ""),
-                        "fixed": str(v.get("FixedVersion") or "-"),
-                        "title": str(v.get("Title") or "")[:110],
+                        "fixed": fixed_v or "-",
+                        "fixable": is_fixable,
+                        "title": str(v.get("Title") or "")[:120],
                     })
-        top_cves.sort(key=lambda x: 0 if x["severity"] == "CRITICAL" else 1)
+        # Priorizar: corregibles CRITICAL -> corregibles HIGH -> sin parche CRITICAL -> sin parche HIGH
+        all_cves.sort(key=lambda x: (0 if x["fixable"] else 1, 0 if x["severity"] == "CRITICAL" else 1, x["id"]))
+        strategy, note = _detect_autofix_strategy(image, info, fix_crit, fix_high, crit, high)
         return {
             "image": image,
             "ok": True,
             "critical": crit,
             "high": high,
-            "top_cves": top_cves,
+            "fixable_critical": fix_crit,
+            "fixable_high": fix_high,
+            "top_cves": all_cves[:25],
+            "containers": info.get("containers") or [],
+            "compose_dir": info.get("compose_dir") or "",
+            "compose_services": info.get("compose_services") or [],
+            "autofix_strategy": strategy,
+            "autofix_note": note,
             "error": "",
         }
     except Exception as exc:
-        return {"image": image, "ok": False, "critical": 0, "high": 0, "top_cves": [], "error": str(exc)[:200]}
+        return {
+            "image": image,
+            "ok": False,
+            "critical": 0,
+            "high": 0,
+            "fixable_critical": 0,
+            "fixable_high": 0,
+            "top_cves": [],
+            "containers": info.get("containers") or [],
+            "compose_dir": info.get("compose_dir") or "",
+            "compose_services": info.get("compose_services") or [],
+            "autofix_strategy": "none",
+            "autofix_note": "",
+            "error": str(exc)[:220],
+        }
 
 
 def run_trivy_scan() -> Dict[str, Any]:
@@ -300,14 +567,10 @@ def run_trivy_scan() -> Dict[str, Any]:
         return {"ok": False, "message": "Ya hay un escaneo de CVEs Trivy en curso."}
 
     try:
-        images_map: Dict[str, List[str]] = {}
         client = None
         try:
             client = docker.from_env()
-            for c in client.containers.list(filters={"status": "running"}):
-                img = str((c.attrs.get("Config") or {}).get("Image") or c.attrs.get("Image") or "").strip()
-                if img:
-                    images_map.setdefault(img, []).append(c.name)
+            images_meta = _inspect_image_compose_meta(client)
         finally:
             if client is not None:
                 try:
@@ -316,25 +579,114 @@ def run_trivy_scan() -> Dict[str, Any]:
                     pass
 
         results: List[Dict[str, Any]] = []
-        total_crit = 0
-        total_high = 0
-        for img, cnames in sorted(images_map.items()):
-            r = _scan_single_image_trivy(img)
-            r["containers"] = cnames
+        total_crit = total_high = total_fix_crit = total_fix_high = 0
+        for img, info in sorted(images_meta.items()):
+            r = _scan_single_image_trivy(img, info)
             total_crit += int(r.get("critical") or 0)
             total_high += int(r.get("high") or 0)
+            total_fix_crit += int(r.get("fixable_critical") or 0)
+            total_fix_high += int(r.get("fixable_high") or 0)
             results.append(r)
 
-        results.sort(key=lambda x: (-int(x.get("critical") or 0), -int(x.get("high") or 0), x["image"]))
+        results.sort(key=lambda x: (-int(x.get("fixable_critical") or 0), -int(x.get("critical") or 0), -int(x.get("high") or 0), x["image"]))
         report = {
             "ok": True,
             "scanned_at": int(time.time()),
             "images_scanned": len(results),
             "total_critical": total_crit,
             "total_high": total_high,
+            "total_fixable_critical": total_fix_crit,
+            "total_fixable_high": total_fix_high,
             "images": results,
         }
         storage.set_setting(TRIVY_CACHE_KEY, json.dumps(report))
         return report
     finally:
         _trivy_lock.release()
+
+
+def run_image_autofix(image: str) -> Dict[str, Any]:
+    """Ejecuta Auto-Fix (pull o build --pull --no-cache) sobre una imagen Docker y la re-escanea con Trivy."""
+    if not _autofix_lock.acquire(blocking=False):
+        return {"ok": False, "message": "Ya hay un Auto-Fix de imagen en ejecución."}
+
+    _autofix_state.update({
+        "running": True,
+        "image": image,
+        "strategy": "",
+        "started_at": int(time.time()),
+        "finished_at": 0,
+        "last_ok": None,
+        "last_message": f"Preparando Auto-Fix para {image}...",
+    })
+    try:
+        client = None
+        try:
+            client = docker.from_env()
+            images_meta = _inspect_image_compose_meta(client)
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+
+        info = images_meta.get(image)
+        if not info:
+            raise RuntimeError(f"Imagen '{image}' no encontrada en contenedores en ejecución.")
+        if info.get("is_self_panel"):
+            raise RuntimeError("Para actualizar el propio panel use el botón '⬆️ Actualizar Panel'.")
+
+        wdir = info.get("compose_dir") or ""
+        services = [s for s in (info.get("compose_services") or []) if SAFE_SERVICE_RE.match(s)]
+        if not wdir or not wdir.startswith("/") or not services:
+            raise RuntimeError(f"No se encontró proyecto Docker Compose válido para '{image}'.")
+
+        cached = get_cached_trivy_scan() or {}
+        prev_row = next((x for x in (cached.get("images") or []) if x.get("image") == image), {})
+        strategy = prev_row.get("autofix_strategy") or _detect_autofix_strategy(image, info, 1, 1, 1, 1)[0]
+        if strategy not in ("pull", "rebuild"):
+            raise RuntimeError(prev_row.get("autofix_note") or f"La imagen '{image}' no admite Auto-Fix automático ({strategy}).")
+
+        _autofix_state["strategy"] = strategy
+        _autofix_state["last_message"] = f"Ejecutando {strategy} en {wdir} ({', '.join(services)})..."
+
+        if strategy == "pull":
+            cmd1 = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "docker", "compose", "--project-directory", wdir, "pull"] + services
+        else:
+            cmd1 = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "docker", "compose", "--project-directory", wdir, "build", "--pull", "--no-cache"] + services
+
+        r1 = subprocess.run(cmd1, capture_output=True, text=True, timeout=600, check=False)
+        if r1.returncode != 0:
+            raise RuntimeError(f"Error en docker compose {strategy}: {((r1.stderr or '') + (r1.stdout or '')).strip()[-280:]}")
+
+        cmd2 = ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "--", "docker", "compose", "--project-directory", wdir, "up", "-d"] + services
+        r2 = subprocess.run(cmd2, capture_output=True, text=True, timeout=180, check=False)
+        if r2.returncode != 0:
+            raise RuntimeError(f"Error recreando contenedor: {((r2.stderr or '') + (r2.stdout or '')).strip()[-280:]}")
+
+        # Re-escanear solo esta imagen para actualizar el tablero al instante
+        _autofix_state["last_message"] = f"Contenedor actualizado. Re-escaneando '{image}' con Trivy..."
+        new_scan = _scan_single_image_trivy(image, info)
+        if cached and isinstance(cached.get("images"), list):
+            updated_imgs = [new_scan if x.get("image") == image else x for x in cached["images"]]
+            cached["images"] = updated_imgs
+            cached["total_critical"] = sum(int(x.get("critical") or 0) for x in updated_imgs)
+            cached["total_high"] = sum(int(x.get("high") or 0) for x in updated_imgs)
+            cached["total_fixable_critical"] = sum(int(x.get("fixable_critical") or 0) for x in updated_imgs)
+            cached["total_fixable_high"] = sum(int(x.get("fixable_high") or 0) for x in updated_imgs)
+            cached["scanned_at"] = int(time.time())
+            storage.set_setting(TRIVY_CACHE_KEY, json.dumps(cached))
+
+        msg = (
+            f"Auto-Fix ({strategy}) completado en '{image}'. "
+            f"Ahora: {new_scan.get('fixable_critical', 0)} Crít. corregibles / {new_scan.get('fixable_high', 0)} Altas corregibles."
+        )
+        _autofix_state.update({"running": False, "finished_at": int(time.time()), "last_ok": True, "last_message": msg})
+        return {"ok": True, "message": msg, "image_scan": new_scan}
+    except Exception as exc:
+        err_msg = str(exc)[:300]
+        _autofix_state.update({"running": False, "finished_at": int(time.time()), "last_ok": False, "last_message": err_msg})
+        return {"ok": False, "message": err_msg}
+    finally:
+        _autofix_lock.release()

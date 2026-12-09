@@ -1071,6 +1071,7 @@
             <div class="proc-panel" style="margin-bottom:1.4rem;">
                 <div class="proc-toolbar">
                     <strong style="color:var(--sos-secondary);font-size:0.93rem;">🔑 Auditoría de Endurecimiento OpenSSH</strong>
+                    <button class="btn-sso" id="btnSshAutofix" style="min-height:32px;padding:0.28rem 0.78rem;font-size:0.78rem;" onclick="runSshAutofix(this)">🔧 Endurecer SSH (1-Clic)</button>
                 </div>
                 <div class="table-scroll" style="max-height:300px;">
                     <table class="proc-table">
@@ -1087,11 +1088,13 @@
             <div class="proc-panel" style="margin-bottom:1.4rem;">
                 <div class="proc-toolbar">
                     <strong style="color:var(--sos-secondary);font-size:0.93rem;">🧪 Vulnerabilidades en Imágenes Docker (Trivy — HIGH / CRITICAL)</strong>
+                    <span style="font-size:0.74rem;color:var(--sos-muted);">Prioriza vulnerabilidades <strong>con parche disponible</strong> (Auto-Fix 1-Clic)</span>
                 </div>
-                <div class="table-scroll" style="max-height:380px;">
+                <div id="hdAutofixBanner" style="display:none;padding:0.75rem 1.15rem;border-bottom:1px solid var(--border-color);font-size:0.8rem;font-weight:600;"></div>
+                <div class="table-scroll" style="max-height:420px;">
                     <table class="proc-table">
                         <thead>
-                            <tr><th>Imagen Docker</th><th>Contenedores</th><th>Críticas</th><th>Altas</th><th>Principales CVEs</th></tr>
+                            <tr><th>Imagen Docker</th><th>Contenedores</th><th>Críticas (Fix / Tot)</th><th>Altas (Fix / Tot)</th><th>Detalle & Auto-Fix</th></tr>
                         </thead>
                         <tbody id="hdTrivyTbody">
                             <tr><td colspan="5" style="text-align:center;padding:1.2rem;color:var(--sos-muted);">Pulse "Escanear CVEs (Trivy)" para auditar las imágenes activas.</td></tr>
@@ -3770,17 +3773,22 @@
             await fetchClientsOverview();
         }
 
+        let lastHardeningData = null;
+        let hdPollTimer = null;
+
         async function fetchHardeningOverview() {
             try {
                 const res = await fetch('/api/hardening/overview');
                 if (!res.ok) return;
                 const d = await res.json();
+                lastHardeningData = d;
                 const ports = d.ports || {};
                 const ssh = d.ssh || {};
                 const trivy = d.trivy || {};
+                const af = d.autofix || {};
 
                 document.getElementById('hdPortsPublicVal').innerText = `${ports.public_count ?? 0} públicos`;
-                document.getElementById('hdPortsSub').innerText = `${ports.total_count ?? 0} puertos totales en escucha • ${ports.warning_count ?? 0} no estándar`;
+                document.getElementById('hdPortsSub').innerText = `${ports.total_count ?? 0} puertos del host • ${ports.warning_count ?? 0} no estándar`;
                 const pPill = document.getElementById('hdPortsRiskPill');
                 pPill.innerText = (ports.risky_count || 0) > 0 ? `${ports.risky_count} críticos` : 'Sin críticos';
                 pPill.className = (ports.risky_count || 0) > 0 ? 'pill pill-stopped' : 'pill pill-running';
@@ -3797,7 +3805,7 @@
 
                 const sshScore = ssh.score ?? 0;
                 document.getElementById('hdSshScoreVal').innerText = ssh.ok ? `${sshScore} / 100` : 'N/A';
-                document.getElementById('hdSshSub').innerText = (ssh.files && ssh.files.length) ? `Archivos: ${ssh.files.join(', ')}` : (ssh.error || 'Sin sshd_config');
+                document.getElementById('hdSshSub').innerText = (ssh.files && ssh.files.length) ? `Archivos: ${ssh.files.join(', ')}${ssh.has_ssh_keys ? ' • Llaves SSH detectadas' : ' • Sin llaves SSH'}` : (ssh.error || 'Sin sshd_config');
                 const sPill = document.getElementById('hdSshPill');
                 sPill.innerText = sshScore >= 85 ? 'Óptimo' : (sshScore >= 60 ? 'Mejorable' : 'Riesgo');
                 sPill.className = sshScore >= 85 ? 'pill pill-running' : (sshScore >= 60 ? 'pill' : 'pill pill-stopped');
@@ -3807,6 +3815,23 @@
                     const st = c.status === 'pass' ? '<span class="pill pill-running">ÓPTIMO</span>' : (c.status === 'fail' ? '<span class="pill pill-stopped">CRÍTICO</span>' : '<span class="pill" style="background:rgba(245,158,11,0.18);color:#92400e;">MEJORAR</span>');
                     return `<tr><td><code>${escHtml(c.key)}</code></td><td><strong>${escHtml(c.title)}</strong></td><td><code>${escHtml(c.current)}</code></td><td>${st}</td><td style="font-size:0.77rem;color:#4e4640;">${escHtml(c.recommendation)}</td></tr>`;
                 }).join('') : '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">No se pudo auditar OpenSSH.</td></tr>';
+
+                const afBanner = document.getElementById('hdAutofixBanner');
+                if (af.running) {
+                    afBanner.style.display = 'block';
+                    afBanner.style.background = '#eff6ff';
+                    afBanner.style.color = '#1e40af';
+                    afBanner.innerText = `⏳ Auto-Fix en curso (${af.image}): ${af.last_message || 'Procesando...'}`;
+                    clearTimeout(hdPollTimer);
+                    hdPollTimer = setTimeout(() => { if (currentTab === 'postura') fetchHardeningOverview(); }, 5000);
+                } else if (af.last_message) {
+                    afBanner.style.display = 'block';
+                    afBanner.style.background = af.last_ok ? '#ecfdf5' : '#fef2f2';
+                    afBanner.style.color = af.last_ok ? '#065f46' : '#991b1b';
+                    afBanner.innerText = `${af.last_ok ? '✅' : '❌'} ${af.last_message}`;
+                } else {
+                    afBanner.style.display = 'none';
+                }
 
                 const tPill = document.getElementById('hdTrivyStatusPill');
                 const tVal = document.getElementById('hdTrivyCountsVal');
@@ -3821,15 +3846,43 @@
                     tPill.className = 'pill'; tPill.innerText = 'Escaneando...';
                     tVal.innerText = 'En curso...';
                     tSub.innerText = 'Analizando imágenes activas en segundo plano.';
+                    clearTimeout(hdPollTimer);
+                    hdPollTimer = setTimeout(() => { if (currentTab === 'postura') fetchHardeningOverview(); }, 6000);
                 } else if (last && last.ok) {
-                    tVal.innerText = `${last.total_critical ?? 0} Crít. / ${last.total_high ?? 0} Altas`;
-                    tPill.className = (last.total_critical || 0) > 0 ? 'pill pill-stopped' : 'pill pill-running';
-                    tPill.innerText = `${last.images_scanned ?? 0} imágenes`;
-                    tSub.innerText = `Último escaneo: ${fmtTs(last.scanned_at)}`;
+                    const fCrit = last.total_fixable_critical ?? last.total_critical ?? 0;
+                    const fHigh = last.total_fixable_high ?? last.total_high ?? 0;
+                    tVal.innerText = `${fCrit} Crít. / ${fHigh} Altas`;
+                    tPill.className = fCrit > 0 ? 'pill pill-stopped' : 'pill pill-running';
+                    tPill.innerText = `Corregibles (${last.images_scanned ?? 0} img)`;
+                    tSub.innerText = `Total con EOL: ${last.total_critical ?? 0} Crít. / ${last.total_high ?? 0} Altas • ${fmtTs(last.scanned_at)}`;
                     const imgs = last.images || [];
-                    tTbody.innerHTML = imgs.length ? imgs.map(im => {
-                        const cves = (im.top_cves || []).slice(0, 5).map(v => `<span class="pill ${v.severity === 'CRITICAL' ? 'pill-stopped' : ''}" style="margin:2px;font-size:0.7rem;" title="${escHtml(v.pkg)} ${escHtml(v.installed)} -> ${escHtml(v.fixed)}: ${escHtml(v.title)}">${escHtml(v.id)}</span>`).join(' ');
-                        return `<tr><td><strong><code>${escHtml(im.image)}</code></strong></td><td style="font-size:0.76rem;">${escHtml((im.containers || []).join(', '))}</td><td><span class="pill ${im.critical > 0 ? 'pill-stopped' : 'pill-running'}">${im.critical}</span></td><td><span class="pill">${im.high}</span></td><td>${cves || (im.error ? '<span style="color:#991b1b;">' + escHtml(im.error) + '</span>' : '<span style="color:#065f46;">Sin CVEs HIGH/CRITICAL</span>')}</td></tr>`;
+                    tTbody.innerHTML = imgs.length ? imgs.map((im, idx) => {
+                        const fc = im.fixable_critical ?? 0;
+                        const fh = im.fixable_high ?? 0;
+                        const strat = im.autofix_strategy || 'none';
+                        let actBtn = '';
+                        if (strat === 'pull' || strat === 'rebuild') {
+                            const lbl = strat === 'pull' ? '🔧 Auto-Fix (Pull)' : '🔧 Auto-Fix (Rebuild)';
+                            actBtn = `<button class="btn-sso" style="min-height:28px;padding:0.2rem 0.65rem;font-size:0.74rem;" onclick="runImageAutofix('${escHtml(im.image)}', '${strat}')" title="${escHtml(im.autofix_note || '')}">${lbl}</button>`;
+                        } else if (strat === 'self_update') {
+                            actBtn = `<button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.6rem;font-size:0.73rem;" onclick="openPanelUpdateModal()">⬆️ Actualizar Panel</button>`;
+                        } else if (strat === 'eol') {
+                            actBtn = `<span class="pill" style="background:rgba(245,158,11,0.18);color:#92400e;" title="${escHtml(im.autofix_note || '')}">EOL sin parche OS</span>`;
+                        } else if (im.error) {
+                            actBtn = `<span style="color:#991b1b;font-size:0.74rem;">${escHtml(im.error.slice(0, 80))}</span>`;
+                        } else {
+                            actBtn = `<span class="pill pill-running">Sin parches pendientes</span>`;
+                        }
+                        const detBtn = (im.top_cves && im.top_cves.length)
+                            ? `<button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.55rem;font-size:0.73rem;" onclick="showTrivyImageDetail(${idx})">📋 Ver CVEs (${im.top_cves.length})</button>`
+                            : '';
+                        return `<tr>
+                            <td><strong><code>${escHtml(im.image)}</code></strong></td>
+                            <td style="font-size:0.76rem;">${escHtml((im.containers || []).join(', '))}</td>
+                            <td><span class="pill ${fc > 0 ? 'pill-stopped' : 'pill-running'}">${fc}</span> <span style="color:var(--sos-muted);font-size:0.72rem;">/ ${im.critical}</span></td>
+                            <td><span class="pill ${fh > 0 ? '' : 'pill-running'}">${fh}</span> <span style="color:var(--sos-muted);font-size:0.72rem;">/ ${im.high}</span></td>
+                            <td><div style="display:flex;flex-wrap:wrap;gap:0.4rem;align-items:center;">${detBtn}${actBtn}</div></td>
+                        </tr>`;
                     }).join('') : '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">No hay contenedores en ejecución para escanear.</td></tr>';
                 } else {
                     tPill.className = 'pill'; tPill.innerText = 'Pendiente';
@@ -3838,6 +3891,56 @@
                 }
             } catch (e) {}
             fetchCrowdsecOverview();
+        }
+
+        function showTrivyImageDetail(idx) {
+            const imgs = (lastHardeningData && lastHardeningData.trivy && lastHardeningData.trivy.last_scan && lastHardeningData.trivy.last_scan.images) || [];
+            const im = imgs[idx];
+            if (!im) return;
+            const lines = [
+                `Imagen: ${im.image}`,
+                `Contenedores: ${(im.containers || []).join(', ')}`,
+                `Críticas corregibles: ${im.fixable_critical ?? 0} / ${im.critical} | Altas corregibles: ${im.fixable_high ?? 0} / ${im.high}`,
+                `Recomendación: ${im.autofix_note || '-'}`,
+                '--------------------------------------------------------------------------------',
+                ...(im.top_cves || []).map(v => `[${v.severity}] ${v.id} | ${v.pkg}: ${v.installed} -> ${v.fixed} | ${v.title}`)
+            ];
+            document.getElementById('logsModalTitle').innerText = `Detalle CVEs Trivy: ${im.image}`;
+            document.getElementById('logsModalContent').innerText = lines.join('\n');
+            document.getElementById('logsModal').classList.add('active');
+        }
+
+        async function runImageAutofix(image, strategy) {
+            const actionTxt = strategy === 'pull' ? 'descargar la última imagen parcheada y reiniciar el contenedor' : 'reconstruir la imagen con capas base actualizadas (--pull --no-cache) y reiniciar el contenedor';
+            const pw = prompt(`⚠️ Auto-Fix para "${image}"\n\nEsto ejecutará: ${actionTxt}.\nIngrese la clave maestra del panel para confirmar:`);
+            if (!pw) return;
+            const res = await fetch('/api/hardening/trivy/autofix', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({image, admin_password: pw})
+            });
+            const d = await res.json().catch(() => ({}));
+            if (!res.ok || !d.ok) alert(d.message || d.detail || 'Error iniciando Auto-Fix');
+            fetchHardeningOverview();
+        }
+
+        async function runSshAutofix(btn) {
+            const hasKeys = !!(lastHardeningData && lastHardeningData.ssh && lastHardeningData.ssh.has_ssh_keys);
+            const disablePw = hasKeys && confirm('Se detectaron llaves SSH en authorized_keys.\n\n¿Desea también DESACTIVAR el acceso SSH por contraseña (PasswordAuthentication no)?\n• Aceptar = Solo llaves SSH (100/100)\n• Cancelar = Endurecer PermitRootLogin/X11/MaxAuthTries manteniendo contraseña');
+            const pw = prompt('Ingrese la clave maestra del panel para aplicar el endurecimiento OpenSSH (validado con sshd -t y rollback automático):');
+            if (!pw) return;
+            const orig = btn.innerText;
+            btn.disabled = true; btn.innerText = '⏳ Aplicando...';
+            try {
+                const res = await fetch('/api/hardening/ssh/autofix', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({admin_password: pw, disable_password_auth: disablePw})
+                });
+                const d = await res.json().catch(() => ({}));
+                alert(d.message || d.detail || 'Operación finalizada.');
+                fetchHardeningOverview();
+            } finally { btn.disabled = false; btn.innerText = orig; }
         }
 
         async function triggerTrivyScan(btn) {
