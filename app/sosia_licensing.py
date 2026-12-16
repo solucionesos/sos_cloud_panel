@@ -255,10 +255,10 @@ async def create_sosia_tenant(request: Request):
         raise HTTPException(status_code=500, detail=f"Error creando licencia SoSIA: {exc}")
 
     audit.log_event(
+        request,
         "sosia_license_create",
         target=data["username"],
-        details=f"Empresa: {data['company_name']}, límite: {data['token_limit']}",
-        ip=request.client.host if request.client else "",
+        detail=f"Empresa: {data['company_name']}, límite: {data['token_limit']}",
     )
     return JSONResponse({"ok": True, "data": _serialize_tenant(dict(row))}, status_code=201)
 
@@ -338,10 +338,10 @@ async def update_sosia_tenant(request: Request, tenant_id: int):
         raise HTTPException(status_code=500, detail=f"Error actualizando licencia SoSIA: {exc}")
 
     audit.log_event(
+        request,
         "sosia_license_update",
         target=data["username"],
-        details=f"Empresa: {data['company_name']}, activa: {data['active']}, límite: {data['token_limit']}",
-        ip=request.client.host if request.client else "",
+        detail=f"Empresa: {data['company_name']}, activa: {data['active']}, límite: {data['token_limit']}",
     )
     return JSONResponse({"ok": True, "data": _serialize_tenant(dict(row))})
 
@@ -364,10 +364,10 @@ async def toggle_sosia_tenant(request: Request, tenant_id: int):
             conn.commit()
 
     audit.log_event(
+        request,
         "sosia_license_toggle",
         target=existing["username"],
-        details=f"Estado cambiado a {'ACTIVA' if new_state else 'SUSPENDIDA'}",
-        ip=request.client.host if request.client else "",
+        detail=f"Estado cambiado a {'ACTIVA' if new_state else 'SUSPENDIDA'}",
     )
     return JSONResponse({"ok": True, "active": new_state})
 
@@ -411,10 +411,10 @@ async def reset_sosia_quota(request: Request, tenant_id: int):
             conn.commit()
 
     audit.log_event(
+        request,
         "sosia_quota_reset",
         target=existing["username"],
-        details=f"Cuota reiniciada ({reset_count} licencia(s) afectadas)",
-        ip=request.client.host if request.client else "",
+        detail=f"Cuota reiniciada ({reset_count} licencia(s) afectadas)",
     )
     return JSONResponse(
         {
@@ -444,9 +444,9 @@ async def delete_sosia_tenant(request: Request, tenant_id: int):
             conn.commit()
 
     audit.log_event(
+        request,
         "sosia_license_delete",
         target=existing["username"],
-        details="Licencia SoSIA eliminada",
-        ip=request.client.host if request.client else "",
+        detail="Licencia SoSIA eliminada",
     )
     return JSONResponse({"ok": True, "message": f"Licencia '{existing['username']}' eliminada."})

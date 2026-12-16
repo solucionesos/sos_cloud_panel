@@ -469,10 +469,10 @@ async def suspend_service(request: Request):
         conn.commit()
 
     audit.log_event(
+        request,
         "service_suspend",
         target=db_name,
-        details=f"Dominio: {domain or '-'} | {' ; '.join(notes)} | Motivo: {reason}",
-        ip=request.client.host if request.client else "",
+        detail=f"Dominio: {domain or '-'} | {' ; '.join(notes)} | Motivo: {reason}",
     )
     return JSONResponse(
         {
@@ -536,10 +536,10 @@ async def reactivate_service(request: Request):
         conn.commit()
 
     audit.log_event(
+        request,
         "service_reactivate",
         target=db_name,
-        details=f"Dominio: {rec.get('domain') or '-'} | {' ; '.join(notes)}",
-        ip=request.client.host if request.client else "",
+        detail=f"Dominio: {rec.get('domain') or '-'} | {' ; '.join(notes)}",
     )
     return JSONResponse(
         {
