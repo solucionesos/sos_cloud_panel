@@ -1458,9 +1458,9 @@
                     <label>Motivo (registro interno de auditoría):</label>
                     <input type="text" id="suspReason" value="Suspensión administrativa / Cartera pendiente" placeholder="Motivo de suspensión...">
                 </div>
-                <label style="display:flex;align-items:center;gap:0.5rem;font-weight:600;cursor:pointer;font-size:0.8rem;">
-                    <input type="checkbox" id="suspPauseCrons" style="width:auto;accent-color:var(--sos-primary);" checked>
-                    Pausar también tareas programadas (<code>ir_cron</code>) de esta BD (se restauran exactas al reactivar)
+                <label style="display:flex;align-items:flex-start;gap:0.55rem;font-weight:600;cursor:pointer;font-size:0.8rem;line-height:1.4;">
+                    <input type="checkbox" id="suspPauseCrons" style="width:auto;margin-top:3px;accent-color:var(--sos-primary);" checked>
+                    <span>Pausar también tareas programadas (<code>ir_cron</code>) de esta BD (se restauran exactas al reactivar)</span>
                 </label>
                 <div style="background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:8px;padding:0.65rem 0.8rem;font-size:0.75rem;">
                     ✅ <strong>Sin impacto a otros clientes:</strong> no detiene el contenedor Docker compartido, los respaldos automáticos siguen operando y los certificados Let's Encrypt continúan renovándose.
