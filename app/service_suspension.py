@@ -160,8 +160,8 @@ def _ensure_nginx_suspension_assets() -> None:
     snippet = f"""# Managed by SOS Cloud Control Panel — Service Suspension Snippet
 error_page 503 @sos_suspended_page;
 location @sos_suspended_page {{
+    default_type application/json;
     if ($request_method !~ ^(GET|HEAD)$) {{
-        default_type application/json;
         return 503 '{{"error":"service_suspended","message":"Servicio temporalmente suspendido. Contacte a soporte."}}';
     }}
     root {HTML_DIR};
