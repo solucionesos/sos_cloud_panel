@@ -81,6 +81,7 @@ import guard_routes  # noqa: E402
 import hardening_routes  # noqa: E402
 import health_routes  # noqa: E402
 import remediation_routes  # noqa: E402
+import service_suspension  # noqa: E402
 
 app.include_router(admin_actions_router)
 app.include_router(backups_router)
@@ -93,6 +94,7 @@ app.include_router(hardening_routes.router)
 app.include_router(security_auth.router)
 app.include_router(health_routes.router)
 app.include_router(remediation_routes.router)
+app.include_router(service_suspension.router)
 
 ENABLE_SOS_COMERCIAL_LICENSING = (
     os.environ.get("ENABLE_SOS_COMERCIAL_LICENSING", "false").strip().lower() == "true"
@@ -311,6 +313,7 @@ async def dashboard(request: Request):
             "enable_sos_comercial_licensing": ENABLE_SOS_COMERCIAL_LICENSING,
             "sos_comercial_module_labels": sos_comercial_licensing.MODULE_LABELS if ENABLE_SOS_COMERCIAL_LICENSING else [],
             "sos_comercial_default_branding": sos_comercial_licensing.DEFAULT_BRANDING if ENABLE_SOS_COMERCIAL_LICENSING else {},
+            "suspended_services": service_suspension.get_suspensions_map(),
         },
     )
 

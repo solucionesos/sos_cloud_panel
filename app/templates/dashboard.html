@@ -317,6 +317,9 @@
                             </div>
                         </div>
                         <div class="fold-right">
+                            {% if db.name in suspended_services %}
+                            <span class="pill pill-stopped" title="Servicio suspendido: {{ suspended_services[db.name].reason }}">⏸️ SUSPENDIDO</span>
+                            {% endif %}
                             {% if db.pg_container %}
                             <span class="pill" title="Instancia PostgreSQL">🐘 {{ db.pg_container }}</span>
                             {% endif %}
@@ -326,6 +329,17 @@
                         </div>
                     </div>
                     <div class="fold-body">
+                        {% if db.name in suspended_services %}
+                        {% set susp = suspended_services[db.name] %}
+                        <div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:0.65rem 0.9rem;margin-bottom:0.85rem;font-size:0.79rem;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;">
+                            <div>
+                                <strong>⏸️ Servicio suspendido</strong> · Motivo: {{ susp.reason or 'Suspensión administrativa' }}
+                                {% if susp.nginx_blocked %} · Nginx bloqueado (<code>{{ susp.domain }}</code>){% endif %}
+                                {% if susp.crons_paused %} · {{ susp.paused_cron_ids | length }} cron(s) pausados{% endif %}
+                            </div>
+                            <button class="btn-sso" style="min-height:30px;padding:0.25rem 0.75rem;font-size:0.75rem;background:#059669;" onclick="reactivateOdooService('{{ db.name }}', this)">▶️ Reactivar Servicio</button>
+                        </div>
+                        {% endif %}
                         <div class="fold-body-grid">
                             <div class="field-group">
                                 <label>URL de la Instancia:</label>
@@ -346,6 +360,11 @@
                             <button class="btn-sso" onclick="openSsoLogin('{{ db.name }}', 'url_{{ loop.index }}', 'uid_{{ loop.index }}')">⚡ Entrar como Admin (1-Clic)</button>
                             <a href="{{ db.base_url }}/web/login" target="_blank" class="btn-secondary">🔗 Abrir Web</a>
                             {% if not db.name.startswith('Error') %}
+                            {% if db.name in suspended_services %}
+                            <button class="btn-secondary" style="background:#d1fae5;color:#065f46;font-weight:700;" onclick="reactivateOdooService('{{ db.name }}', this)">▶️ Reactivar Servicio</button>
+                            {% else %}
+                            <button class="btn-secondary" style="background:#fef3c7;color:#92400e;font-weight:700;" onclick="openSuspendModal('{{ db.name }}', 'url_{{ loop.index }}', '{{ db.pg_container or '' }}')">⏸️ Suspender Servicio</button>
+                            {% endif %}
                             <button class="btn-secondary" onclick="downloadBackup('{{ db.name }}', 'zip', this, '{{ db.pg_container or '' }}')">📦 Backup ZIP (con Filestore)</button>
                             <button class="btn-secondary" onclick="downloadBackup('{{ db.name }}', 'dump', this, '{{ db.pg_container or '' }}')">🗄️ Backup Sin Filestore</button>
                             <button class="btn-secondary" style="color:#b91c1c;" onclick="confirmDropDatabase('{{ db.name }}', '{{ db.pg_container or '' }}')">🗑️ Eliminar BD</button>
@@ -1416,6 +1435,43 @@
         </div>
     </div>
     {% endif %}
+
+    <div class="modal-backdrop" id="suspendServiceModal">
+        <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:560px;">
+            <div class="modal-header" style="background:#92400e;color:#fff;">
+                <strong>⏸️ Suspender Servicio Odoo</strong>
+                <button type="button" class="btn-close" style="min-height:32px;padding:0.3rem 0.75rem;" onclick="closeSuspendModal()">✕</button>
+            </div>
+            <form id="suspendServiceForm" onsubmit="submitSuspendService(event)" style="padding:1.2rem;display:flex;flex-direction:column;gap:0.85rem;font-family:'Poppins',sans-serif;font-size:0.82rem;">
+                <div id="suspendFormError" style="display:none;background:#fee2e2;color:#991b1b;padding:0.6rem 0.85rem;border-radius:8px;font-size:0.8rem;"></div>
+                <input type="hidden" id="suspPgContainer">
+                <div class="field-group">
+                    <label>Base de Datos:</label>
+                    <input type="text" id="suspDbName" readonly style="background:#f5f2f0;font-weight:700;">
+                </div>
+                <div class="field-group">
+                    <label>Dominio a bloquear en Nginx:</label>
+                    <input type="text" id="suspDomain" placeholder="Ej: cliente.solucionesos.com">
+                    <small style="color:var(--sos-muted);font-size:0.72rem;">Mostrará una página corporativa 503 en este dominio manteniendo SSL activo.</small>
+                </div>
+                <div class="field-group">
+                    <label>Motivo (registro interno de auditoría):</label>
+                    <input type="text" id="suspReason" value="Suspensión administrativa / Cartera pendiente" placeholder="Motivo de suspensión...">
+                </div>
+                <label style="display:flex;align-items:center;gap:0.5rem;font-weight:600;cursor:pointer;font-size:0.8rem;">
+                    <input type="checkbox" id="suspPauseCrons" style="width:auto;accent-color:var(--sos-primary);" checked>
+                    Pausar también tareas programadas (<code>ir_cron</code>) de esta BD (se restauran exactas al reactivar)
+                </label>
+                <div style="background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:8px;padding:0.65rem 0.8rem;font-size:0.75rem;">
+                    ✅ <strong>Sin impacto a otros clientes:</strong> no detiene el contenedor Docker compartido, los respaldos automáticos siguen operando y los certificados Let's Encrypt continúan renovándose.
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:0.6rem;padding-top:0.5rem;border-top:1px solid var(--border-color);">
+                    <button type="button" class="btn-secondary" onclick="closeSuspendModal()">Cancelar</button>
+                    <button type="submit" id="btnConfirmSuspend" class="btn-sso" style="background:#b45309;">⏸️ Confirmar Suspensión</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <div class="modal-backdrop" id="clientEditModal">
         <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:640px;">
@@ -4728,6 +4784,77 @@
             if (res.ok) await loadSosLicenses();
         }
         {% endif %}
+
+        function openSuspendModal(dbName, urlInputId, pgContainer) {
+            const rawUrl = (document.getElementById(urlInputId)?.value || '').trim();
+            let host = rawUrl.replace(/^https?:\/\//i, '').split('/')[0].split(':')[0];
+            document.getElementById('suspendFormError').style.display = 'none';
+            document.getElementById('suspDbName').value = dbName;
+            document.getElementById('suspDomain').value = host;
+            document.getElementById('suspPgContainer').value = pgContainer || '';
+            document.getElementById('suspPauseCrons').checked = true;
+            document.getElementById('suspendServiceModal').classList.add('active');
+        }
+
+        function closeSuspendModal() {
+            document.getElementById('suspendServiceModal').classList.remove('active');
+        }
+
+        async function submitSuspendService(ev) {
+            ev.preventDefault();
+            const errBox = document.getElementById('suspendFormError');
+            const btn = document.getElementById('btnConfirmSuspend');
+            errBox.style.display = 'none';
+            const orig = btn.innerText;
+            btn.disabled = true; btn.innerText = '⏳ Suspendiendo...';
+            try {
+                const payload = {
+                    db_name: document.getElementById('suspDbName').value.trim(),
+                    domain: document.getElementById('suspDomain').value.trim(),
+                    pg_container: document.getElementById('suspPgContainer').value.trim(),
+                    pause_crons: document.getElementById('suspPauseCrons').checked,
+                    reason: document.getElementById('suspReason').value.trim(),
+                };
+                const res = await fetch('/api/services/suspend', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload),
+                });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok || !d.ok) {
+                    errBox.textContent = d.detail || d.message || 'No se pudo suspender el servicio.';
+                    errBox.style.display = 'block';
+                    return;
+                }
+                closeSuspendModal();
+                alert('✅ ' + (d.message || 'Servicio suspendido.'));
+                window.location.reload();
+            } finally {
+                btn.disabled = false; btn.innerText = orig;
+            }
+        }
+
+        async function reactivateOdooService(dbName, btn) {
+            if (!confirm(`¿Reactivar el servicio Odoo "${dbName}" ahora?\nEsto quitará el bloqueo en Nginx y restaurará sus tareas programadas.`)) return;
+            const orig = btn.innerText;
+            btn.disabled = true; btn.innerText = '⏳ Reactivando...';
+            try {
+                const res = await fetch('/api/services/reactivate', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({db_name: dbName}),
+                });
+                const d = await res.json().catch(() => ({}));
+                if (!res.ok || !d.ok) {
+                    alert('❌ ' + (d.detail || d.message || 'No se pudo reactivar el servicio.'));
+                    return;
+                }
+                alert('✅ ' + (d.message || 'Servicio reactivado.'));
+                window.location.reload();
+            } finally {
+                btn.disabled = false; btn.innerText = orig;
+            }
+        }
 
         document.addEventListener('DOMContentLoaded', () => {
             if (localStorage.getItem('sos_sidebar_collapsed') === '1' && window.innerWidth > 960) {
