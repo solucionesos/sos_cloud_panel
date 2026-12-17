@@ -138,11 +138,12 @@
                 <img src="/static/isotipo.png" alt="SOS" onerror="this.parentElement.innerHTML='<strong style=&quot;color:#E17726&quot;>SOS</strong>'">
             </div>
             <div>
-                <div class="brand-title">SOS Comercial • Control de Licencias</div>
-                <div class="brand-sub">Gestión de Empresas, Planes Modulares, Odoo Multi-Versión y Branding</div>
+                <div class="brand-title">SOS Comercial &amp; SOS Agente • Control de Licencias</div>
+                <div class="brand-sub">Gestión de Empresas, Planes Modulares, Chatbot IA, Odoo Multi-Versión y Branding</div>
             </div>
         </div>
         <div class="top-actions">
+            <a href="/sos-comercial/descargar" target="_blank" class="btn-nav">⬇ Página de Descarga APK</a>
             <a href="/" class="btn-nav">← Volver al Panel</a>
             <a href="/logout" class="btn-primary">Cerrar Sesión</a>
         </div>
@@ -158,7 +159,63 @@
         </div>
 
         <div id="licensesGrid" class="grid"></div>
+
+        <!-- Sección de Distribución APK y Actualizaciones Automáticas (OTA) -->
+        <div class="toolbar" style="margin-top:2.25rem;padding-top:1.5rem;border-top:1px solid var(--border-color);">
+            <div>
+                <h1>Distribución APK y Actualizaciones Automáticas (OTA)</h1>
+                <p>Página pública para clientes: <a href="/sos-comercial/descargar" target="_blank" style="color:var(--sos-primary);font-weight:600;">/sos-comercial/descargar</a> · Descarga directa: <code>/api/sos-comercial/download/latest.apk</code></p>
+            </div>
+            <button class="btn-primary" onclick="openReleaseModal()">⬆ Publicar Nueva Versión APK</button>
+        </div>
+        <div id="releasesGrid" class="grid"></div>
     </main>
+
+    <!-- Modal Publicar APK -->
+    <div id="releaseModal" class="modal-backdrop">
+        <div class="modal-box" style="max-width:560px;">
+            <div class="modal-title">
+                <span>Publicar Nueva Versión APK</span>
+                <button class="btn-secondary" onclick="closeReleaseModal()">✕</button>
+            </div>
+            <div id="releaseError" class="alert-err"></div>
+            <form id="releaseForm" onsubmit="uploadRelease(event)">
+                <div class="form-grid">
+                    <div class="field">
+                        <label>Versión (versionName) *</label>
+                        <input id="relVersion" placeholder="Ej: 2.0.0" required>
+                    </div>
+                    <div class="field">
+                        <label>Número de Build (versionCode) *</label>
+                        <input id="relBuild" type="number" min="1" value="1" required>
+                    </div>
+                    <div class="field">
+                        <label>Build Mínimo Soportado</label>
+                        <input id="relMinBuild" type="number" min="1" value="1">
+                    </div>
+                    <div class="field" style="justify-content:center;">
+                        <label style="display:flex;align-items:center;gap:0.45rem;margin-top:1rem;cursor:pointer;">
+                            <input id="relForce" type="checkbox" style="width:16px;height:16px;accent-color:var(--sos-primary);">
+                            <span>Actualización obligatoria</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="field" style="margin-top:0.85rem;">
+                    <label>Archivo APK firmado (.apk) *</label>
+                    <input id="relFile" type="file" accept=".apk" required>
+                </div>
+                <div class="field" style="margin-top:0.85rem;">
+                    <label>Novedades / Changelog</label>
+                    <textarea id="relChangelog" rows="3" placeholder="• Dictado de voz&#10;• Alertas comerciales inteligentes"></textarea>
+                </div>
+                <div id="uploadProgress" style="display:none;margin-top:0.75rem;font-size:0.82rem;color:var(--sos-secondary);font-weight:600;"></div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary" onclick="closeReleaseModal()">Cancelar</button>
+                    <button type="submit" id="btnUploadRel" class="btn-primary">Subir y Publicar</button>
+                </div>
+            </form>
+        </div>
+    </div>
 
     <!-- Modal Crear / Editar -->
     <div id="licenseModal" class="modal-backdrop">
@@ -202,17 +259,21 @@
                         <label>Días Gracia Offline</label>
                         <input id="offlineGraceDays" type="number" min="1" max="90" value="7">
                     </div>
+                    <div class="field">
+                        <label>Créditos IA / Mes (SOS Agente)</label>
+                        <input id="aiMonthlyCredits" type="number" min="0" value="2000">
+                    </div>
                 </div>
 
-                <div class="section-label">Conexión Odoo</div>
+                <div class="section-label">Conexión Odoo (opcional si es solo SOS Agente)</div>
                 <div class="form-grid">
                     <div class="field">
-                        <label>URL Base Odoo *</label>
-                        <input id="odooBaseUrl" placeholder="https://cliente.solucionesos.com" required>
+                        <label>URL Base Odoo</label>
+                        <input id="odooBaseUrl" placeholder="https://cliente.solucionesos.com">
                     </div>
                     <div class="field">
-                        <label>Base de Datos Odoo *</label>
-                        <input id="odooDatabase" placeholder="nombre_bd" required>
+                        <label>Base de Datos Odoo</label>
+                        <input id="odooDatabase" placeholder="nombre_bd">
                     </div>
                     <div class="field">
                         <label>Versión Odoo</label>
@@ -231,9 +292,24 @@
                     <button type="button" class="btn-secondary" onclick="applyPreset('basic')">Plan Básico</button>
                     <button type="button" class="btn-secondary" onclick="applyPreset('standard')">Plan Comercial</button>
                     <button type="button" class="btn-secondary" onclick="applyPreset('pro')">Plan Full Pro</button>
+                    <button type="button" class="btn-secondary" onclick="applyPreset('agente_starter')">SOS Agente Starter</button>
+                    <button type="button" class="btn-secondary" onclick="applyPreset('agente_pro')">SOS Agente Full + Marketing</button>
                 </div>
                 <div class="modules-grid">
                     {% for m in module_labels %}
+                    <label class="mod-item">
+                        <input type="checkbox" class="mod-check" data-key="{{ m.key }}">
+                        <div>
+                            <span>{{ m.label }}</span>
+                            <small>{{ m.desc }}</small>
+                        </div>
+                    </label>
+                    {% endfor %}
+                </div>
+
+                <div class="section-label">Módulos SOS Agente (Chatbot IA &amp; WhatsApp)</div>
+                <div class="modules-grid">
+                    {% for m in agente_module_labels %}
                     <label class="mod-item">
                         <input type="checkbox" class="mod-check" data-key="{{ m.key }}">
                         <div>
@@ -279,9 +355,11 @@
 
     <script>
         const PRESETS = {
-            basic: { catalog: true, pricelists: false, customers: true, create_customers: false, visits_gps: true, visit_photos: false, routes: false, orders: false, payments_portfolio: false, whatsapp_receipts: false },
-            standard: { catalog: true, pricelists: false, customers: true, create_customers: true, visits_gps: true, visit_photos: false, routes: true, orders: true, payments_portfolio: false, whatsapp_receipts: true },
-            pro: { catalog: true, pricelists: true, customers: true, create_customers: true, visits_gps: true, visit_photos: true, routes: true, orders: true, payments_portfolio: true, whatsapp_receipts: true },
+            basic: { catalog: true, pricelists: false, customers: true, create_customers: false, visits_gps: true, visit_photos: false, routes: false, orders: false, payments_portfolio: false, whatsapp_receipts: false, store_assistant: false },
+            standard: { catalog: true, pricelists: false, customers: true, create_customers: true, visits_gps: true, visit_photos: false, routes: true, orders: true, payments_portfolio: false, whatsapp_receipts: true, store_assistant: false },
+            pro: { catalog: true, pricelists: true, customers: true, create_customers: true, visits_gps: true, visit_photos: true, routes: true, orders: true, payments_portfolio: true, whatsapp_receipts: true, store_assistant: true },
+            agente_starter: { agente_enabled: true, agente_whatsapp: true, agente_webchat: true, agente_orders: true },
+            agente_pro: { agente_enabled: true, agente_whatsapp: true, agente_campaigns: true, agente_social: true, agente_webchat: true, agente_orders: true, agente_payments: true, agente_multimodal: true },
         };
         let licensesCache = [];
 
@@ -322,6 +400,7 @@
                         <div><strong>Plan:</strong> ${escapeHtml(lic.plan_name)} · <strong>Odoo:</strong> v${escapeHtml(lic.odoo_version)}</div>
                         <div><strong>Servidor:</strong> ${escapeHtml(lic.odoo_base_url)} (BD: <code>${escapeHtml(lic.odoo_database)}</code>)</div>
                         <div><strong>Asesores:</strong> máx. ${lic.max_users} · <strong>Gracia offline:</strong> ${lic.offline_grace_days}d · <strong>Vence:</strong> ${lic.expires_at ? escapeHtml(lic.expires_at) : 'Sin vencimiento'}</div>
+                        ${lic.modules?.agente_enabled ? `<div><strong>SOS Agente IA:</strong> ${lic.ai_monthly_credits ?? 2000} créditos/mes</div>` : ''}
                         <div><strong>Branding:</strong> ${escapeHtml(lic.branding?.app_title || 'SOS Comercial')} <span class="color-dot" style="background:${escapeHtml(lic.branding?.primary_color || '#E17726')}"></span> <span class="color-dot" style="background:${escapeHtml(lic.branding?.secondary_color || '#51344D')}"></span></div>
                     </div>
                     <div class="chips">${modChips || '<span class="chip">Solo Core</span>'}</div>
@@ -365,6 +444,7 @@
             document.getElementById('expiresAt').value = (lic.expires_at || '').slice(0, 10);
             document.getElementById('maxUsers').value = lic.max_users;
             document.getElementById('offlineGraceDays').value = lic.offline_grace_days;
+            document.getElementById('aiMonthlyCredits').value = lic.ai_monthly_credits ?? 2000;
             document.getElementById('odooBaseUrl').value = lic.odoo_base_url;
             document.getElementById('odooDatabase').value = lic.odoo_database;
             document.getElementById('odooVersion').value = lic.odoo_version;
@@ -399,6 +479,7 @@
                 expires_at: document.getElementById('expiresAt').value || null,
                 max_users: parseInt(document.getElementById('maxUsers').value, 10) || 5,
                 offline_grace_days: parseInt(document.getElementById('offlineGraceDays').value, 10) || 7,
+                ai_monthly_credits: parseInt(document.getElementById('aiMonthlyCredits').value, 10) || 0,
                 odoo_base_url: document.getElementById('odooBaseUrl').value.trim(),
                 odoo_database: document.getElementById('odooDatabase').value.trim(),
                 odoo_version: document.getElementById('odooVersion').value,
@@ -437,7 +518,110 @@
             if (res.ok) await loadLicenses();
         }
 
+        // ==================== RELEASES APK ====================
+        let releasesCache = [];
+
+        async function loadReleases() {
+            const res = await fetch('/api/sos-comercial/admin/releases');
+            if (!res.ok) return;
+            const json = await res.json();
+            releasesCache = json.data || [];
+            renderReleases();
+        }
+
+        function renderReleases() {
+            const grid = document.getElementById('releasesGrid');
+            if (!releasesCache.length) {
+                grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;"><h3>Sin versiones APK publicadas</h3><p style="margin-top:0.4rem;">Sube el archivo app-release.apk firmado para habilitar descargas y actualizaciones automáticas OTA.</p></div>';
+                return;
+            }
+            grid.innerHTML = releasesCache.map((r, idx) => {
+                const mb = (r.file_size / 1048576).toFixed(1);
+                return `
+                <div class="card">
+                    <div class="card-head">
+                        <div>
+                            <div class="code-badge">v${escapeHtml(r.version_name)} · Build #${r.build_number}</div>
+                            <h3>${idx === 0 ? 'Versión Activa (Última)' : 'Versión Anterior'}</h3>
+                        </div>
+                        <span class="status-badge ${r.force_update ? 'status-suspended' : 'status-active'}">${r.force_update ? 'Obligatoria' : 'Opcional'}</span>
+                    </div>
+                    <div class="meta-list">
+                        <div><strong>Archivo:</strong> <code>${escapeHtml(r.filename)}</code> (${mb} MB)</div>
+                        <div><strong>Build mínimo:</strong> #${r.min_supported_build} · <strong>Publicada:</strong> ${escapeHtml((r.created_at || '').slice(0, 10))}</div>
+                        <div><strong>SHA-256:</strong> <code style="font-size:0.7rem;word-break:break-all;">${escapeHtml(r.sha256)}</code></div>
+                        ${r.changelog ? `<div style="white-space:pre-line;margin-top:0.35rem;background:#faf8f6;padding:0.5rem;border-radius:8px;">${escapeHtml(r.changelog)}</div>` : ''}
+                    </div>
+                    <div class="card-actions">
+                        <a class="btn-secondary" href="${escapeHtml(r.apk_url)}">⬇ Descargar</a>
+                        <button class="btn-danger" onclick="deleteRelease(${r.id}, '${escapeHtml(r.version_name)}')">Eliminar</button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function openReleaseModal() {
+            document.getElementById('releaseError').style.display = 'none';
+            document.getElementById('uploadProgress').style.display = 'none';
+            document.getElementById('releaseForm').reset();
+            const nextBuild = releasesCache.length ? (releasesCache[0].build_number + 1) : 1;
+            document.getElementById('relBuild').value = nextBuild;
+            document.getElementById('releaseModal').classList.add('active');
+        }
+
+        function closeReleaseModal() {
+            document.getElementById('releaseModal').classList.remove('active');
+        }
+
+        async function uploadRelease(ev) {
+            ev.preventDefault();
+            const errBox = document.getElementById('releaseError');
+            const prog = document.getElementById('uploadProgress');
+            const btn = document.getElementById('btnUploadRel');
+            errBox.style.display = 'none';
+
+            const fileInput = document.getElementById('relFile');
+            if (!fileInput.files.length) return;
+
+            const fd = new FormData();
+            fd.append('apk_file', fileInput.files[0]);
+            fd.append('version_name', document.getElementById('relVersion').value.trim());
+            fd.append('build_number', document.getElementById('relBuild').value);
+            fd.append('min_supported_build', document.getElementById('relMinBuild').value || '1');
+            fd.append('force_update', document.getElementById('relForce').checked ? 'true' : 'false');
+            fd.append('changelog', document.getElementById('relChangelog').value.trim());
+
+            btn.disabled = true;
+            prog.style.display = 'block';
+            prog.textContent = 'Subiendo APK al servidor... esto puede tardar unos segundos.';
+
+            try {
+                const res = await fetch('/api/sos-comercial/admin/releases', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (!res.ok) {
+                    errBox.textContent = data.detail || 'Error al subir la versión APK.';
+                    errBox.style.display = 'block';
+                    return;
+                }
+                closeReleaseModal();
+                await loadReleases();
+            } catch (e) {
+                errBox.textContent = 'Error de red subiendo el archivo APK.';
+                errBox.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                prog.style.display = 'none';
+            }
+        }
+
+        async function deleteRelease(id, ver) {
+            if (!confirm(`¿Eliminar la versión APK v${ver}?`)) return;
+            const res = await fetch(`/api/sos-comercial/admin/releases/${id}`, { method: 'DELETE' });
+            if (res.ok) await loadReleases();
+        }
+
         loadLicenses();
+        loadReleases();
     </script>
 </body>
 </html>

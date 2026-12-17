@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Descargar SOS Comercial | Soluciones Open Source</title>
+    <link rel="icon" type="image/png" href="/static/isotipo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
+    <style>
+        :root {
+            --sos-primary: #E17726;
+            --sos-primary-hover: #c96519;
+            --sos-secondary: #51344D;
+            --sos-bg: #f5f2f0;
+            --sos-dark: #2e1f14;
+            --sos-muted: #6f665f;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Poppins', sans-serif; }
+        body {
+            background: var(--sos-bg);
+            color: var(--sos-dark);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+        }
+        .card {
+            background: #fff;
+            width: 100%;
+            max-width: 560px;
+            border-radius: 20px;
+            overflow: hidden;
+            box-shadow: 0 18px 45px rgba(46, 31, 20, 0.12);
+            border: 1px solid #e4ded9;
+        }
+        .hero {
+            background: linear-gradient(135deg, #3b2438 0%, var(--sos-secondary) 100%);
+            color: #fff;
+            padding: 2rem 1.75rem 1.75rem;
+            text-align: center;
+            border-bottom: 4px solid var(--sos-primary);
+        }
+        .logo-pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: #fff;
+            border-radius: 14px;
+            padding: 8px 16px;
+            margin-bottom: 1rem;
+        }
+        .logo-pill img { height: 34px; width: auto; }
+        .hero h1 { font-size: 1.45rem; font-weight: 700; margin-bottom: 0.3rem; }
+        .hero p { font-size: 0.85rem; color: rgba(255,255,255,0.85); }
+        .body { padding: 1.75rem; }
+        .meta {
+            display: flex;
+            justify-content: center;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+            margin-bottom: 1.25rem;
+        }
+        .badge {
+            background: #fff3ea;
+            color: #9c4a0d;
+            border: 1px solid #f3c19a;
+            border-radius: 99px;
+            padding: 0.25rem 0.75rem;
+            font-size: 0.78rem;
+            font-weight: 600;
+        }
+        .btn-download {
+            display: block;
+            width: 100%;
+            text-align: center;
+            background: var(--sos-primary);
+            color: #fff;
+            text-decoration: none;
+            font-weight: 700;
+            font-size: 1rem;
+            padding: 0.95rem 1.25rem;
+            border-radius: 12px;
+            transition: background 0.15s;
+        }
+        .btn-download:hover { background: var(--sos-primary-hover); }
+        .qr-box {
+            margin: 1.5rem auto 1rem;
+            text-align: center;
+        }
+        #qrcode {
+            display: inline-block;
+            padding: 12px;
+            background: #fff;
+            border: 1px solid #e4ded9;
+            border-radius: 14px;
+        }
+        .qr-hint { font-size: 0.76rem; color: var(--sos-muted); margin-top: 0.5rem; }
+        .changelog {
+            background: #faf8f6;
+            border: 1px solid #e8e2dd;
+            border-radius: 12px;
+            padding: 0.9rem 1rem;
+            margin-top: 1.25rem;
+            font-size: 0.82rem;
+            white-space: pre-line;
+        }
+        .changelog h3 { font-size: 0.82rem; color: var(--sos-secondary); margin-bottom: 0.35rem; }
+        .steps {
+            margin-top: 1.25rem;
+            font-size: 0.78rem;
+            color: var(--sos-muted);
+            line-height: 1.55;
+        }
+        .steps strong { color: var(--sos-dark); }
+        .sha {
+            margin-top: 1rem;
+            font-size: 0.68rem;
+            color: #9a918a;
+            word-break: break-all;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <div class="hero">
+            <div class="logo-pill">
+                <img src="/static/logotipo.png" alt="Soluciones Open Source" onerror="this.outerHTML='<strong style=&quot;color:#E17726&quot;>Soluciones Open Source</strong>'">
+            </div>
+            <h1>SOS Comercial para Android</h1>
+            <p>App Oficial de Fuerza de Ventas, Pedidos, Rutero y Cartera Offline</p>
+        </div>
+        <div class="body">
+            {% if release %}
+            <div class="meta">
+                <span class="badge">Versión {{ release.version_name }} (Build #{{ release.build_number }})</span>
+                <span class="badge">{{ "%.1f"|format(release.file_size / 1048576) }} MB</span>
+                <span class="badge">Android 6.0+</span>
+            </div>
+
+            <a class="btn-download" href="{{ download_url }}">
+                ⬇ Descargar SOS Comercial (.APK)
+            </a>
+
+            <div class="qr-box">
+                <div id="qrcode"></div>
+                <div class="qr-hint">Escanea con la cámara del celular para descargar directamente</div>
+            </div>
+
+            {% if release.changelog %}
+            <div class="changelog">
+                <h3>Novedades de esta versión</h3>
+                {{ release.changelog }}
+            </div>
+            {% endif %}
+
+            <div class="steps">
+                <strong>¿Primera instalación?</strong><br>
+                1. Descarga el archivo <code>.apk</code> y tócalo al terminar.<br>
+                2. Si Android solicita permiso, activa <em>"Permitir desde esta fuente"</em>.<br>
+                3. Ingresa el <strong>Código de Empresa</strong> entregado por tu administrador. Las futuras actualizaciones se descargarán automáticamente desde la misma app.
+            </div>
+
+            <div class="sha">SHA-256: {{ release.sha256 }}</div>
+            {% else %}
+            <p style="text-align:center;color:var(--sos-muted);padding:1.5rem 0;">
+                Aún no hay una versión APK publicada. Contacta a Soluciones Open Source.
+            </p>
+            {% endif %}
+        </div>
+    </div>
+    <script>
+        window.addEventListener('DOMContentLoaded', function() {
+            var el = document.getElementById('qrcode');
+            if (el && window.QRCode) {
+                new QRCode(el, {
+                    text: "{{ download_url }}",
+                    width: 156,
+                    height: 156,
+                    colorDark: "#51344D",
+                    colorLight: "#ffffff"
+                });
+            }
+        });
+    </script>
+</body>
+</html>
