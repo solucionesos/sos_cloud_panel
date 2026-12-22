@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SOS Loyalty Hub | Soluciones Open Source</title>
+    <link rel="icon" type="image/png" href="/static/isotipo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --sos-primary: #E17726;
+            --sos-primary-hover: #c96519;
+            --sos-secondary: #51344D;
+            --sos-secondary-dark: #3b2438;
+            --sos-bg: #f5f2f0;
+            --sos-dark: #2e1f14;
+            --sos-muted: #6f665f;
+            --card-bg: #ffffff;
+            --border-color: #e4ded9;
+            --ok-green: #10b981;
+            --warn-amber: #d97706;
+            --danger-red: #dc2626;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Poppins', sans-serif; }
+        body { background: var(--sos-bg); color: var(--sos-dark); min-height: 100vh; }
+        header.topbar {
+            background: linear-gradient(90deg, var(--sos-secondary-dark) 0%, var(--sos-secondary) 100%);
+            color: #fff; padding: 0.85rem 2rem; display: flex; flex-wrap: wrap;
+            align-items: center; justify-content: space-between; gap: 1rem;
+            border-bottom: 3px solid var(--sos-primary); position: sticky; top: 0; z-index: 40;
+        }
+        .brand { display: flex; align-items: center; gap: 0.9rem; }
+        .brand-title { font-size: 1.12rem; font-weight: 700; }
+        .brand-sub { font-size: 0.74rem; color: rgba(255,255,255,0.78); }
+        .top-actions { display: flex; align-items: center; gap: 0.65rem; }
+        .btn-nav, .btn-primary, .btn-secondary {
+            display: inline-flex; align-items: center; gap: 0.4rem;
+            padding: 0.45rem 0.95rem; border-radius: 8px; border: none;
+            font-weight: 600; font-size: 0.82rem; cursor: pointer; text-decoration: none;
+        }
+        .btn-nav { background: rgba(255,255,255,0.14); color: #fff; }
+        .btn-primary { background: var(--sos-primary); color: #fff; }
+        .btn-primary:hover { background: var(--sos-primary-hover); }
+        .btn-secondary { background: #ede7e3; color: var(--sos-dark); }
+        .tabs-nav {
+            background: #fff; border-bottom: 1px solid var(--border-color);
+            padding: 0 2rem; display: flex; gap: 0.5rem; flex-wrap: wrap;
+        }
+        .tab-btn {
+            background: transparent; border: none; padding: 0.85rem 1.1rem;
+            font-weight: 600; font-size: 0.86rem; color: var(--sos-muted);
+            cursor: pointer; border-bottom: 3px solid transparent;
+        }
+        .tab-btn.active { color: var(--sos-primary); border-bottom-color: var(--sos-primary); }
+        main.container { max-width: 1320px; margin: 1.5rem auto; padding: 0 1.5rem 3rem; }
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; }
+        .card {
+            background: var(--card-bg); border: 1px solid var(--border-color);
+            border-radius: 12px; padding: 1.25rem; margin-bottom: 1.25rem;
+            box-shadow: 0 2px 10px rgba(46,31,20,0.04);
+        }
+        .card-header {
+            display: flex; justify-content: space-between; align-items: center;
+            gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem;
+        }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; }
+        label { display: block; font-size: 0.76rem; font-weight: 600; color: var(--sos-muted); margin-bottom: 0.25rem; }
+        input, select {
+            width: 100%; padding: 0.5rem 0.65rem; border: 1px solid var(--border-color);
+            border-radius: 8px; font-size: 0.85rem; background: #fff;
+        }
+        table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
+        th, td { text-align: left; padding: 0.65rem 0.6rem; border-bottom: 1px solid var(--border-color); }
+        th { font-size: 0.75rem; text-transform: uppercase; color: var(--sos-muted); background: #faf8f6; }
+        .badge {
+            display: inline-block; padding: 0.18rem 0.55rem; border-radius: 99px;
+            font-size: 0.72rem; font-weight: 600;
+        }
+        .badge-ok { background: #d1fae5; color: #065f46; }
+        .badge-warn { background: #fef3c7; color: #92400e; }
+        .badge-err { background: #fee2e2; color: #991b1b; }
+        .secret-box {
+            background: #1f1b24; color: #fef08a; padding: 0.85rem 1rem; border-radius: 10px;
+            font-family: monospace; font-size: 0.84rem; margin-bottom: 1rem; display: none;
+            word-break: break-all;
+        }
+        .text-pos { color: #059669; font-weight: 700; }
+        .text-neg { color: #dc2626; font-weight: 700; }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <div>
+                <div class="brand-title">⭐ SOS Loyalty Hub — Puntos Transversales Multi-Odoo</div>
+                <div class="brand-sub">Ledger ACID Centralizado, Webhooks HMAC y Compensación Inter-Empresa</div>
+            </div>
+        </div>
+        <div class="top-actions">
+            <a href="/" class="btn-nav">← Volver al Cloud Panel</a>
+            <a href="/logout" class="btn-primary">Cerrar Sesión</a>
+        </div>
+    </header>
+
+    <nav class="tabs-nav">
+        <button class="tab-btn active" onclick="switchTab('tenants', this)">🏢 Grupos / Reglas</button>
+        <button class="tab-btn" onclick="switchTab('stores', this)">🏬 Tiendas / BD Odoo</button>
+        <button class="tab-btn" onclick="switchTab('accounts', this)">👤 Cuentas &amp; Kardex</button>
+        <button class="tab-btn" onclick="switchTab('clearing', this)">⚖️ Compensación (Clearing)</button>
+        <button class="tab-btn" onclick="switchTab('webhooks', this)">🔔 Webhooks</button>
+    </nav>
+
+    <main class="container">
+        <div id="secretBanner" class="secret-box"></div>
+
+        <!-- TAB 1: TENANTS -->
+        <section id="tab-tenants" class="tab-panel active">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Crear / Editar Grupo Empresarial (Tenant)</h3>
+                    <button class="btn-secondary" onclick="resetTenantForm()">+ Nuevo Grupo</button>
+                </div>
+                <form id="tenantForm" onsubmit="saveTenant(event)">
+                    <input type="hidden" id="t_id">
+                    <div class="grid-2">
+                        <div><label>Código Único *</label><input id="t_code" required placeholder="GRUPO_ALFA"></div>
+                        <div><label>Nombre del Grupo *</label><input id="t_name" required placeholder="Grupo Comercial Alfa"></div>
+                        <div><label>Moneda</label><input id="t_currency" value="COP"></div>
+                        <div><label>Dinero real por punto</label><input id="t_earn_amt" type="number" step="0.01" value="1000"></div>
+                        <div><label>Puntos otorgados por unidad</label><input id="t_earn_unit" type="number" step="0.01" value="1"></div>
+                        <div><label>Redondeo acumulación</label>
+                            <select id="t_rounding"><option value="floor">Floor (hacia abajo)</option><option value="round">Redondeo estándar</option></select>
+                        </div>
+                        <div><label>Valor monetario de 1 punto</label><input id="t_point_val" type="number" step="0.0001" value="10"></div>
+                        <div><label>Mínimo puntos para canjear</label><input id="t_min_redeem" type="number" step="0.01" value="100"></div>
+                        <div><label>Tope % de la orden pagable con puntos</label><input id="t_max_pct" type="number" step="0.01" value="100"></div>
+                        <div><label>Modo de vencimiento</label>
+                            <select id="t_exp_mode">
+                                <option value="none">Sin vencimiento</option>
+                                <option value="fifo_days">Lotes FIFO (por días)</option>
+                                <option value="inactivity_days">Por inactividad (días)</option>
+                            </select>
+                        </div>
+                        <div><label>Días para vencer (si aplica)</label><input id="t_exp_days" type="number" placeholder="365"></div>
+                        <div><label>OTP al canjear</label>
+                            <select id="t_otp_enabled"><option value="false">Desactivado</option><option value="true">Activado</option></select>
+                        </div>
+                        <div><label>Monto mínimo para pedir OTP</label><input id="t_otp_threshold" type="number" step="0.01" value="0"></div>
+                        <div><label>Canal OTP</label>
+                            <select id="t_otp_channel">
+                                <option value="whatsapp">WhatsApp</option>
+                                <option value="sms">SMS</option>
+                                <option value="email">Email</option>
+                                <option value="debug">Debug (pruebas)</option>
+                            </select>
+                        </div>
+                        <div><label>Recortar -DV en NITs</label>
+                            <select id="t_strip_dv"><option value="false">No (usar VAT completo)</option><option value="true">Sí (recortar -DV)</option></select>
+                        </div>
+                    </div>
+                    <div style="margin-top:1rem;">
+                        <button type="submit" class="btn-primary">💾 Guardar Grupo Empresarial</button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="card">
+                <div class="card-header"><h3>Grupos Empresariales Registrados</h3></div>
+                <table>
+                    <thead>
+                        <tr><th>Código</th><th>Nombre</th><th>Regla Acum.</th><th>Valor Punto</th><th>Vencimiento</th><th>Tiendas</th><th>Cuentas</th><th>Saldo Circulante</th><th>Acción</th></tr>
+                    </thead>
+                    <tbody id="tenantsBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 2: STORES -->
+        <section id="tab-stores" class="tab-panel">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Registrar Base de Datos Odoo / Tienda</h3>
+                </div>
+                <form id="storeForm" onsubmit="saveStore(event)">
+                    <div class="grid-2">
+                        <div><label>Grupo Empresarial *</label><select id="s_tenant_id" required></select></div>
+                        <div><label>Código Tienda *</label><input id="s_code" required placeholder="ODOO_NORTE"></div>
+                        <div><label>Nombre Tienda / Empresa *</label><input id="s_name" required placeholder="Sede Norte S.A.S."></div>
+                        <div><label>NIT Entidad Legal (Clearing)</label><input id="s_vat" placeholder="900123456-1"></div>
+                        <div><label>Nombre BD Odoo</label><input id="s_db" placeholder="cliente_norte_18"></div>
+                        <div><label>URL Base Odoo *</label><input id="s_url" required placeholder="https://norte.cliente.com"></div>
+                    </div>
+                    <div style="margin-top:1rem;">
+                        <button type="submit" class="btn-primary">🔑 Registrar Tienda y Generar API Key</button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="card">
+                <div class="card-header"><h3>Bases de Datos Conectadas</h3></div>
+                <table>
+                    <thead>
+                        <tr><th>Grupo</th><th>Código</th><th>Nombre / NIT</th><th>BD Odoo</th><th>Webhook URL</th><th>API Key</th><th>Webhook Secret</th><th>Última Actividad</th><th>Acción</th></tr>
+                    </thead>
+                    <tbody id="storesBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 3: ACCOUNTS & KARDEX -->
+        <section id="tab-accounts" class="tab-panel">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Consultar Cuentas y Kardex</h3>
+                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+                        <select id="acc_tenant_id" onchange="loadAccountsAndTx()" style="width:220px;"></select>
+                        <input id="acc_search" placeholder="Buscar por documento o nombre..." style="width:240px;" onkeyup="loadAccountsAndTx()">
+                    </div>
+                </div>
+                <table>
+                    <thead><tr><th>Documento (VAT)</th><th>Cliente</th><th>Saldo Puntos</th><th>Acumulado</th><th>Canjeado</th><th>Última Actividad</th></tr></thead>
+                    <tbody id="accountsBody"></tbody>
+                </table>
+            </div>
+
+            <div class="card">
+                <div class="card-header"><h3>Ajuste Manual de Puntos</h3></div>
+                <form onsubmit="submitManualAdjust(event)">
+                    <div class="grid-2">
+                        <div><label>Documento (VAT) *</label><input id="adj_vat" required placeholder="1017200300"></div>
+                        <div><label>Nombre (opcional)</label><input id="adj_name" placeholder="Juan Pérez"></div>
+                        <div><label>Puntos (+ suma / - resta) *</label><input id="adj_delta" type="number" step="0.01" required placeholder="500"></div>
+                        <div><label>Motivo / Nota *</label><input id="adj_note" required placeholder="Bono de bienvenida / Corrección"></div>
+                    </div>
+                    <div style="margin-top:0.85rem;"><button type="submit" class="btn-primary">⚡ Aplicar Ajuste y Notificar a Todos los Odoo</button></div>
+                </form>
+            </div>
+
+            <div class="card">
+                <div class="card-header"><h3>Últimos Movimientos (Kardex)</h3></div>
+                <table>
+                    <thead><tr><th>Fecha</th><th>Documento</th><th>Tienda/BD</th><th>Tipo</th><th>Delta Puntos</th><th>Valor $</th><th>Saldo Final</th><th>Referencia / Nota</th></tr></thead>
+                    <tbody id="txBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 4: CLEARING -->
+        <section id="tab-clearing" class="tab-panel">
+            <div class="card">
+                <div class="card-header">
+                    <h3>⚖️ Reporte de Compensación Inter-Empresa (Clearing)</h3>
+                    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                        <select id="cl_tenant_id" style="width:220px;"></select>
+                        <input id="cl_from" type="date" style="width:155px;">
+                        <input id="cl_to" type="date" style="width:155px;">
+                        <button class="btn-primary" onclick="loadClearing()">Calcular</button>
+                        <button class="btn-secondary" onclick="exportClearingCsv()">⬇ Exportar CSV</button>
+                    </div>
+                </div>
+                <p style="font-size:0.8rem; color:var(--sos-muted); margin-bottom:1rem;">
+                    <strong>Interpretación:</strong> Un valor positivo (<span class="text-pos">+</span>) indica que esa BD canjeó más puntos de los que emitió (el grupo debe reembolsarle ese valor). Un valor negativo (<span class="text-neg">-</span>) indica que emitió más de lo que canjeó (debe aportar al fondo común).
+                </p>
+                <table>
+                    <thead>
+                        <tr><th>Tienda / Empresa</th><th>NIT</th><th>BD Odoo</th><th>Pts Emitidos</th><th>Valor Emitido</th><th>Pts Canjeados</th><th>Valor Canjeado</th><th>Compensación Neta</th><th>Tx</th></tr>
+                    </thead>
+                    <tbody id="clearingBody"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- TAB 5: WEBHOOKS -->
+        <section id="tab-webhooks" class="tab-panel">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Monitor de Outbox de Webhooks (Sincronización a Odoo)</h3>
+                    <button class="btn-secondary" onclick="loadWebhooks()">🔄 Actualizar</button>
+                </div>
+                <table>
+                    <thead><tr><th>ID</th><th>Tienda Destino</th><th>Documento</th><th>Estado</th><th>Intentos</th><th>HTTP</th><th>Error</th><th>Fecha</th><th>Acción</th></tr></thead>
+                    <tbody id="webhooksBody"></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        let TENANTS = [];
+
+        function switchTab(id, btn) {
+            document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById('tab-' + id).classList.add('active');
+            btn.classList.add('active');
+            if (id === 'stores') loadStores();
+            if (id === 'accounts') loadAccountsAndTx();
+            if (id === 'clearing') loadClearing();
+            if (id === 'webhooks') loadWebhooks();
+        }
+
+        function showSecret(html) {
+            const box = document.getElementById('secretBanner');
+            box.innerHTML = html;
+            box.style.display = 'block';
+        }
+
+        async function loadTenants() {
+            const res = await fetch('/loyalty/api/tenants');
+            const data = await res.json();
+            TENANTS = data.tenants || [];
+            const tbody = document.getElementById('tenantsBody');
+            tbody.innerHTML = TENANTS.map(t => `
+                <tr>
+                    <td><strong>${t.code}</strong></td>
+                    <td>${t.name}</td>
+                    <td>${t.earn_points_unit} pt / $${t.earn_amount_per_point}</td>
+                    <td>$${t.point_monetary_value} ${t.currency_code}</td>
+                    <td>${t.expiration_mode}${t.expiration_days ? ' (' + t.expiration_days + 'd)' : ''}</td>
+                    <td>${t.store_count}</td>
+                    <td>${t.account_count}</td>
+                    <td><strong>${Number(t.total_points_outstanding).toLocaleString()} pts</strong></td>
+                    <td><button class="btn-secondary" onclick='editTenant(${JSON.stringify(t)})'>Editar</button></td>
+                </tr>
+            `).join('');
+
+            const opts = TENANTS.map(t => `<option value="${t.id}">${t.code} — ${t.name}</option>`).join('');
+            ['s_tenant_id', 'acc_tenant_id', 'cl_tenant_id'].forEach(id => {
+                const el = document.getElementById(id);
+                const prev = el.value;
+                el.innerHTML = opts;
+                if (prev) el.value = prev;
+            });
+        }
+
+        function resetTenantForm() {
+            document.getElementById('tenantForm').reset();
+            document.getElementById('t_id').value = '';
+        }
+
+        function editTenant(t) {
+            document.getElementById('t_id').value = t.id;
+            document.getElementById('t_code').value = t.code;
+            document.getElementById('t_name').value = t.name;
+            document.getElementById('t_currency').value = t.currency_code;
+            document.getElementById('t_earn_amt').value = t.earn_amount_per_point;
+            document.getElementById('t_earn_unit').value = t.earn_points_unit;
+            document.getElementById('t_rounding').value = t.earn_rounding_mode;
+            document.getElementById('t_point_val').value = t.point_monetary_value;
+            document.getElementById('t_min_redeem').value = t.min_redeem_points;
+            document.getElementById('t_max_pct').value = t.max_redeem_pct_order;
+            document.getElementById('t_exp_mode').value = t.expiration_mode;
+            document.getElementById('t_exp_days').value = t.expiration_days || '';
+            document.getElementById('t_otp_enabled').value = String(!!t.otp_enabled);
+            document.getElementById('t_otp_threshold').value = t.otp_threshold_amount;
+            document.getElementById('t_otp_channel').value = t.otp_channel;
+            document.getElementById('t_strip_dv').value = String(!!t.vat_strip_dv);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        async function saveTenant(ev) {
+            ev.preventDefault();
+            const payload = {
+                id: document.getElementById('t_id').value || null,
+                code: document.getElementById('t_code').value,
+                name: document.getElementById('t_name').value,
+                currency_code: document.getElementById('t_currency').value,
+                earn_amount_per_point: document.getElementById('t_earn_amt').value,
+                earn_points_unit: document.getElementById('t_earn_unit').value,
+                earn_rounding_mode: document.getElementById('t_rounding').value,
+                point_monetary_value: document.getElementById('t_point_val').value,
+                min_redeem_points: document.getElementById('t_min_redeem').value,
+                max_redeem_pct_order: document.getElementById('t_max_pct').value,
+                expiration_mode: document.getElementById('t_exp_mode').value,
+                expiration_days: document.getElementById('t_exp_days').value || null,
+                otp_enabled: document.getElementById('t_otp_enabled').value === 'true',
+                otp_threshold_amount: document.getElementById('t_otp_threshold').value,
+                otp_channel: document.getElementById('t_otp_channel').value,
+                vat_strip_dv: document.getElementById('t_strip_dv').value === 'true',
+            };
+            const res = await fetch('/loyalty/api/tenants', {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!res.ok) return alert(data.detail || 'Error guardando grupo');
+            resetTenantForm();
+            await loadTenants();
+        }
+
+        async function loadStores() {
+            const res = await fetch('/loyalty/api/stores');
+            const data = await res.json();
+            document.getElementById('storesBody').innerHTML = (data.stores || []).map(s => `
+                <tr>
+                    <td><strong>${s.tenant_code}</strong></td>
+                    <td>${s.code}</td>
+                    <td>${s.name}<br><small>${s.legal_entity_vat || ''}</small></td>
+                    <td>${s.odoo_db_name || '-'}</td>
+                    <td><small>${s.webhook_url || '-'}</small></td>
+                    <td><code>${s.api_key_prefix}…</code></td>
+                    <td><code>${s.webhook_secret}</code></td>
+                    <td><small>${s.last_seen_at ? s.last_seen_at.slice(0,19).replace('T',' ') : 'Nunca'}</small></td>
+                    <td><button class="btn-secondary" onclick="rotateKey(${s.id})">Rotar Key</button></td>
+                </tr>
+            `).join('');
+        }
+
+        async function saveStore(ev) {
+            ev.preventDefault();
+            const payload = {
+                tenant_id: Number(document.getElementById('s_tenant_id').value),
+                code: document.getElementById('s_code').value,
+                name: document.getElementById('s_name').value,
+                legal_entity_vat: document.getElementById('s_vat').value,
+                odoo_db_name: document.getElementById('s_db').value,
+                base_url: document.getElementById('s_url').value,
+            };
+            const res = await fetch('/loyalty/api/stores', {
+                method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!res.ok) return alert(data.detail || 'Error registrando tienda');
+            if (data.raw_api_key) {
+                showSecret(`🔑 <strong>Copie estas credenciales en Odoo (${data.store.code}) — el API Key solo se muestra una vez:</strong><br>
+                    API Key: ${data.raw_api_key}<br>
+                    Webhook Secret: ${data.store.webhook_secret}`);
+            }
+            document.getElementById('storeForm').reset();
+            await loadStores();
+            await loadTenants();
+        }
+
+        async function rotateKey(storeId) {
+            if (!confirm('¿Rotar la API Key de esta tienda? Deberá actualizarla en Odoo.')) return;
+            const res = await fetch(`/loyalty/api/stores/${storeId}/rotate-key`, { method: 'POST' });
+            const data = await res.json();
+            if (data.raw_api_key) {
+                showSecret(`🔑 <strong>Nueva API Key generada:</strong> ${data.raw_api_key}`);
+            }
+            await loadStores();
+        }
+
+        async function loadAccountsAndTx() {
+            const tid = document.getElementById('acc_tenant_id').value;
+            if (!tid) return;
+            const q = encodeURIComponent(document.getElementById('acc_search').value || '');
+            const [aRes, tRes] = await Promise.all([
+                fetch(`/loyalty/api/accounts?tenant_id=${tid}&q=${q}`),
+                fetch(`/loyalty/api/transactions?tenant_id=${tid}&vat=${q}`)
+            ]);
+            const aData = await aRes.json();
+            const tData = await tRes.json();
+            document.getElementById('accountsBody').innerHTML = (aData.accounts || []).map(a => `
+                <tr>
+                    <td><strong>${a.vat_normalized}</strong></td>
+                    <td>${a.display_name || '-'}</td>
+                    <td><strong>${a.points_balance}</strong></td>
+                    <td>${a.total_earned}</td>
+                    <td>${a.total_redeemed}</td>
+                    <td><small>${a.last_activity_at ? a.last_activity_at.slice(0,19).replace('T',' ') : ''}</small></td>
+                </tr>
+            `).join('');
+            document.getElementById('txBody').innerHTML = (tData.transactions || []).map(tx => `
+                <tr>
+                    <td><small>${tx.created_at.slice(0,19).replace('T',' ')}</small></td>
+                    <td>${tx.vat_normalized}</td>
+                    <td>${tx.store_name}</td>
+                    <td><span class="badge ${tx.points_delta >= 0 ? 'badge-ok' : 'badge-warn'}">${tx.tx_type}</span></td>
+                    <td class="${tx.points_delta >= 0 ? 'text-pos' : 'text-neg'}">${tx.points_delta > 0 ? '+' : ''}${tx.points_delta}</td>
+                    <td>$${Number(tx.monetary_amount).toLocaleString()}</td>
+                    <td><strong>${tx.balance_after}</strong></td>
+                    <td><small>${tx.order_ref || ''} ${tx.note || ''}</small></td>
+                </tr>
+            `).join('');
+        }
+
+        async function submitManualAdjust(ev) {
+            ev.preventDefault();
+            const tid = document.getElementById('acc_tenant_id').value;
+            const res = await fetch('/loyalty/api/adjust', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    tenant_id: Number(tid),
+                    vat: document.getElementById('adj_vat').value,
+                    display_name: document.getElementById('adj_name').value,
+                    points_delta: Number(document.getElementById('adj_delta').value),
+                    note: document.getElementById('adj_note').value,
+                })
+            });
+            const data = await res.json();
+            if (!data.ok) return alert(data.message || 'Error aplicando ajuste');
+            alert(`Ajuste aplicado. Nuevo saldo: ${data.points_balance} pts.`);
+            ev.target.reset();
+            await loadAccountsAndTx();
+        }
+
+        async function loadClearing() {
+            const tid = document.getElementById('cl_tenant_id').value;
+            if (!tid) return;
+            const from = document.getElementById('cl_from').value;
+            const to = document.getElementById('cl_to').value;
+            const qs = new URLSearchParams({ tenant_id: tid });
+            if (from) qs.set('date_from', from);
+            if (to) qs.set('date_to', to);
+            const res = await fetch('/loyalty/api/clearing?' + qs.toString());
+            const data = await res.json();
+            document.getElementById('clearingBody').innerHTML = (data.rows || []).map(r => `
+                <tr>
+                    <td><strong>${r.store_name}</strong> (${r.store_code})</td>
+                    <td>${r.legal_entity_vat || '-'}</td>
+                    <td>${r.odoo_db_name || '-'}</td>
+                    <td>${r.net_points_issued}</td>
+                    <td>$${Number(r.issued_monetary_value).toLocaleString()}</td>
+                    <td>${r.net_points_redeemed}</td>
+                    <td>$${Number(r.redeemed_monetary_value).toLocaleString()}</td>
+                    <td class="${r.net_settlement >= 0 ? 'text-pos' : 'text-neg'}">
+                        ${r.net_settlement >= 0 ? '+' : ''}$${Number(r.net_settlement).toLocaleString()}
+                    </td>
+                    <td>${r.tx_count}</td>
+                </tr>
+            `).join('');
+        }
+
+        function exportClearingCsv() {
+            const tid = document.getElementById('cl_tenant_id').value;
+            if (!tid) return;
+            const qs = new URLSearchParams({ tenant_id: tid, export_csv: 'true' });
+            if (document.getElementById('cl_from').value) qs.set('date_from', document.getElementById('cl_from').value);
+            if (document.getElementById('cl_to').value) qs.set('date_to', document.getElementById('cl_to').value);
+            window.location.href = '/loyalty/api/clearing?' + qs.toString();
+        }
+
+        async function loadWebhooks() {
+            const res = await fetch('/loyalty/api/webhooks');
+            const data = await res.json();
+            document.getElementById('webhooksBody').innerHTML = (data.webhooks || []).map(w => `
+                <tr>
+                    <td>#${w.id}</td>
+                    <td>${w.store_name} (${w.store_code})</td>
+                    <td>${w.vat_normalized || '-'}</td>
+                    <td><span class="badge ${w.status === 'sent' ? 'badge-ok' : w.status === 'pending' ? 'badge-warn' : 'badge-err'}">${w.status}</span></td>
+                    <td>${w.attempts}/${w.max_attempts}</td>
+                    <td>${w.last_http_status || '-'}</td>
+                    <td><small>${w.last_error || '-'}</small></td>
+                    <td><small>${w.created_at.slice(0,19).replace('T',' ')}</small></td>
+                    <td>${w.status !== 'sent' ? `<button class="btn-secondary" onclick="retryWebhook(${w.id})">Reintentar</button>` : ''}</td>
+                </tr>
+            `).join('');
+        }
+
+        async function retryWebhook(id) {
+            await fetch(`/loyalty/api/webhooks/${id}/retry`, { method: 'POST' });
+            await loadWebhooks();
+        }
+
+        loadTenants();
+    </script>
+</body>
+</html>

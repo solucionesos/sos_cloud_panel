@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import hashlib
 import hmac
@@ -38,8 +39,28 @@ async def lifespan(_app: FastAPI):
     storage.init_db()
     storage.recover_interrupted_backup_runs()
     scheduler.start_scheduler()
-    yield
-    scheduler.stop_scheduler()
+    loyalty_stop_event = asyncio.Event()
+    loyalty_worker_task = None
+    if os.environ.get("ENABLE_SOS_LOYALTY", "false").strip().lower() == "true":
+        from sos_loyalty_db import init_loyalty_db
+        from sos_loyalty_service import loyalty_background_worker
+
+        init_loyalty_db()
+        loyalty_worker_task = asyncio.create_task(loyalty_background_worker(loyalty_stop_event))
+    try:
+        yield
+    finally:
+        if loyalty_worker_task is not None:
+            loyalty_stop_event.set()
+            loyalty_worker_task.cancel()
+            try:
+                await loyalty_worker_task
+            except asyncio.CancelledError:
+                pass
+            from sos_loyalty_db import close_loyalty_db
+
+            close_loyalty_db()
+        scheduler.stop_scheduler()
 
 
 app = FastAPI(title="SOS Cloud Control Panel - Odoo.sh Style", lifespan=lifespan)
@@ -105,6 +126,14 @@ if ENABLE_SOS_COMERCIAL_LICENSING:
 
     app.include_router(sos_comercial_licensing.router)
     app.include_router(sosia_licensing.router)
+
+ENABLE_SOS_LOYALTY = (
+    os.environ.get("ENABLE_SOS_LOYALTY", "false").strip().lower() == "true"
+)
+if ENABLE_SOS_LOYALTY:
+    import sos_loyalty  # noqa: E402
+
+    app.include_router(sos_loyalty.router)
 
 if os.path.isdir("static"):
     app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -311,6 +340,7 @@ async def dashboard(request: Request):
             "total_containers": len(containers),
             "totp_enabled": security_auth.is_totp_enabled(),
             "enable_sos_comercial_licensing": ENABLE_SOS_COMERCIAL_LICENSING,
+            "enable_sos_loyalty": ENABLE_SOS_LOYALTY,
             "sos_comercial_module_labels": sos_comercial_licensing.MODULE_LABELS if ENABLE_SOS_COMERCIAL_LICENSING else [],
             "sos_comercial_default_branding": sos_comercial_licensing.DEFAULT_BRANDING if ENABLE_SOS_COMERCIAL_LICENSING else {},
             "suspended_services": service_suspension.get_suspensions_map(),

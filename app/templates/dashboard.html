@@ -213,6 +213,9 @@
                     {% if enable_sos_comercial_licensing %}
                     <button class="tab-btn" data-tab="licencias" title="Control de Licencias y Módulos App Android SOS Comercial" onclick="switchTab('licencias')"><span class="nav-ico">📱</span><span class="nav-lbl">Licencias SOS</span></button>
                     {% endif %}
+                    {% if enable_sos_loyalty %}
+                    <a class="tab-btn" href="/loyalty" title="Sistema Transversal de Puntos Multi-Odoo" style="text-decoration:none;"><span class="nav-ico">⭐</span><span class="nav-lbl">SOS Loyalty</span></a>
+                    {% endif %}
                 </div>
             </div>
             <div class="sidebar-footer">
