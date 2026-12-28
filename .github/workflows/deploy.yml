@@ -23,26 +23,17 @@ jobs:
   deploy-sos:
     name: Deploy cloud.solucionesos.com (SOS)
     if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'sos'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, sos-cloud]
     concurrency:
       group: deploy-sos-cloud
       cancel-in-progress: false
     steps:
-      - name: Deploy via SSH to cloud.solucionesos.com
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      - name: Deploy locally on cloud.solucionesos.com
         run: |
-          if [ -z "$DEPLOY_SSH_KEY" ]; then
-            echo "::error::Falta el secreto DEPLOY_SSH_KEY en Settings > Secrets and variables > Actions"
-            exit 1
-          fi
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -t ed25519 cloud.solucionesos.com >> ~/.ssh/known_hosts
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o ConnectTimeout=15 ubuntu@cloud.solucionesos.com \
-            "cd /home/ubuntu/docker/sos_cloud_panel && git fetch origin main && git pull --ff-only origin main && bash scripts/auto_deploy.sh /home/ubuntu/docker/sos_cloud_panel"
+          cd /home/ubuntu/docker/sos_cloud_panel
+          git fetch origin main
+          git pull --ff-only origin main
+          bash scripts/auto_deploy.sh /home/ubuntu/docker/sos_cloud_panel
 
   deploy-tactica:
     name: Deploy cloud.tacticaweb.com.co (Tactica Web)
