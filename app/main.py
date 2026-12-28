@@ -342,6 +342,7 @@ async def dashboard(request: Request):
             "enable_sos_comercial_licensing": ENABLE_SOS_COMERCIAL_LICENSING,
             "enable_sos_loyalty": ENABLE_SOS_LOYALTY,
             "sos_comercial_module_labels": sos_comercial_licensing.MODULE_LABELS if ENABLE_SOS_COMERCIAL_LICENSING else [],
+            "sos_agente_module_labels": sos_comercial_licensing.AGENTE_MODULE_LABELS if ENABLE_SOS_COMERCIAL_LICENSING else [],
             "sos_comercial_default_branding": sos_comercial_licensing.DEFAULT_BRANDING if ENABLE_SOS_COMERCIAL_LICENSING else {},
             "suspended_services": service_suspension.get_suspensions_map(),
         },

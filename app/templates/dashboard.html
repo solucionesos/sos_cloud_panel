@@ -1208,7 +1208,7 @@
                     🤖 SoSIA (Asistente IA) <span class="lic-cnt" id="licCountSosia">--</span>
                 </button>
                 <button type="button" class="lic-subtab-btn" data-lic-app="comercial" onclick="switchLicApp('comercial')">
-                    📱 SOS Comercial (Android) <span class="lic-cnt" id="licCountComercial">--</span>
+                    📱 SOS Comercial &amp; SOS Agente <span class="lic-cnt" id="licCountComercial">--</span>
                 </button>
             </div>
 
@@ -1257,12 +1257,12 @@
             <div id="licSub-comercial" class="lic-subpanel">
                 <div class="proc-toolbar" style="background:#fff;border:1px solid var(--border-color);border-radius:12px;margin-bottom:1rem;flex-wrap:wrap;gap:0.65rem;">
                     <div class="toolbar-left" style="flex-wrap:wrap;">
-                        <strong style="color:var(--sos-secondary);font-size:0.9rem;">Empresas SOS Comercial</strong>
-                        <span style="font-size:0.75rem;color:var(--sos-muted);">Endpoint app Android: <code>POST /api/sos-comercial/bootstrap</code></span>
+                        <strong style="color:var(--sos-secondary);font-size:0.9rem;">Empresas SOS Comercial &amp; SOS Agente</strong>
+                        <span style="font-size:0.75rem;color:var(--sos-muted);">Endpoint apps: <code>POST /api/sos-comercial/bootstrap</code></span>
                     </div>
                     <div class="toolbar-right" style="gap:0.5rem;">
                         <button class="btn-secondary" style="min-height:36px;padding:0.4rem 0.85rem;" onclick="loadSosLicenses()">🔄 Actualizar</button>
-                        <button class="btn-sso" style="min-height:36px;padding:0.4rem 0.95rem;" onclick="openSosLicenseModal()">+ Nueva Licencia Comercial</button>
+                        <button class="btn-sso" style="min-height:36px;padding:0.4rem 0.95rem;" onclick="openSosLicenseModal()">+ Nueva Licencia</button>
                     </div>
                 </div>
                 <div id="sosLicensesGrid" class="lic-grid">
@@ -1381,12 +1381,13 @@
                     <div class="field-group"><label>Fecha Vencimiento (opcional):</label><input id="sosLicExpiresAt" type="date"></div>
                     <div class="field-group"><label>Máx. Asesores:</label><input id="sosLicMaxUsers" type="number" min="1" value="5"></div>
                     <div class="field-group"><label>Días Gracia Offline:</label><input id="sosLicOfflineGraceDays" type="number" min="1" max="90" value="7"></div>
+                    <div class="field-group"><label>Créditos IA / Mes (SOS Agente):</label><input id="sosLicAiMonthlyCredits" type="number" min="0" value="2000"></div>
                 </div>
 
-                <div class="lic-section-label">Conexión Odoo</div>
+                <div class="lic-section-label">Conexión Odoo (opcional si es solo SOS Agente)</div>
                 <div class="fold-body-grid" style="margin-bottom:0;">
-                    <div class="field-group"><label>URL Base Odoo *:</label><input id="sosLicOdooBaseUrl" placeholder="https://cliente.solucionesos.com" required></div>
-                    <div class="field-group"><label>Base de Datos Odoo *:</label><input id="sosLicOdooDatabase" placeholder="nombre_bd" required></div>
+                    <div class="field-group"><label>URL Base Odoo:</label><input id="sosLicOdooBaseUrl" placeholder="https://cliente.solucionesos.com"></div>
+                    <div class="field-group"><label>Base de Datos Odoo:</label><input id="sosLicOdooDatabase" placeholder="nombre_bd"></div>
                     <div class="field-group">
                         <label>Versión Odoo:</label>
                         <select id="sosLicOdooVersion">
@@ -1404,9 +1405,24 @@
                     <button type="button" class="btn-secondary" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.75rem;" onclick="applySosLicPreset('basic')">Plan Básico</button>
                     <button type="button" class="btn-secondary" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.75rem;" onclick="applySosLicPreset('standard')">Plan Comercial</button>
                     <button type="button" class="btn-secondary" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.75rem;" onclick="applySosLicPreset('pro')">Plan Full Pro</button>
+                    <button type="button" class="btn-secondary" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.75rem;" onclick="applySosLicPreset('agente_starter')">🤖 SOS Agente Starter</button>
+                    <button type="button" class="btn-secondary" style="min-height:30px;padding:0.25rem 0.7rem;font-size:0.75rem;" onclick="applySosLicPreset('agente_pro')">🤖 SOS Agente Full + Marketing</button>
                 </div>
                 <div class="lic-modules-grid">
                     {% for m in sos_comercial_module_labels %}
+                    <label class="lic-mod-item">
+                        <input type="checkbox" class="sos-lic-mod-check" data-key="{{ m.key }}">
+                        <div>
+                            <span>{{ m.label }}</span>
+                            <small>{{ m.desc }}</small>
+                        </div>
+                    </label>
+                    {% endfor %}
+                </div>
+
+                <div class="lic-section-label">Módulos SOS Agente (Chatbot IA &amp; WhatsApp)</div>
+                <div class="lic-modules-grid">
+                    {% for m in sos_agente_module_labels %}
                     <label class="lic-mod-item">
                         <input type="checkbox" class="sos-lic-mod-check" data-key="{{ m.key }}">
                         <div>
@@ -4629,6 +4645,8 @@
             basic: { catalog: true, pricelists: false, customers: true, create_customers: false, visits_gps: true, visit_photos: false, routes: false, orders: false, payments_portfolio: false, whatsapp_receipts: false },
             standard: { catalog: true, pricelists: false, customers: true, create_customers: true, visits_gps: true, visit_photos: false, routes: true, orders: true, payments_portfolio: false, whatsapp_receipts: true },
             pro: { catalog: true, pricelists: true, customers: true, create_customers: true, visits_gps: true, visit_photos: true, routes: true, orders: true, payments_portfolio: true, whatsapp_receipts: true },
+            agente_starter: { agente_enabled: true, agente_whatsapp: true, agente_webchat: true, agente_orders: true },
+            agente_pro: { agente_enabled: true, agente_whatsapp: true, agente_campaigns: true, agente_social: true, agente_webchat: true, agente_orders: true, agente_payments: true, agente_multimodal: true },
         };
         let sosLicensesCache = [];
 
@@ -4674,6 +4692,7 @@
                         <div><strong>Plan:</strong> ${escHtml(lic.plan_name)} · <strong>Odoo:</strong> v${escHtml(lic.odoo_version)}</div>
                         <div><strong>Servidor:</strong> ${escHtml(lic.odoo_base_url)} (BD: <code>${escHtml(lic.odoo_database)}</code>)</div>
                         <div><strong>Asesores:</strong> máx. ${lic.max_users} · <strong>Gracia offline:</strong> ${lic.offline_grace_days}d · <strong>Vence:</strong> ${lic.expires_at ? escHtml(lic.expires_at) : 'Sin vencimiento'}</div>
+                        ${lic.modules?.agente_enabled ? `<div><strong>SOS Agente IA:</strong> ${lic.ai_monthly_credits ?? 2000} créditos/mes</div>` : ''}
                         <div><strong>Branding:</strong> ${escHtml(lic.branding?.app_title || 'SOS Comercial')} <span class="lic-color-dot" style="background:${escHtml(lic.branding?.primary_color || '#E17726')}"></span> <span class="lic-color-dot" style="background:${escHtml(lic.branding?.secondary_color || '#51344D')}"></span></div>
                     </div>
                     <div class="lic-chips">${modChips || '<span class="lic-chip">Solo Core</span>'}</div>
@@ -4693,8 +4712,9 @@
         function openSosLicenseModal() {
             document.getElementById('sosLicFormError').style.display = 'none';
             document.getElementById('sosLicId').value = '';
-            document.getElementById('sosLicModalTitle').textContent = '📱 Nueva Licencia SOS Comercial';
+            document.getElementById('sosLicModalTitle').textContent = '📱 Nueva Licencia SOS Comercial / Agente';
             document.getElementById('sosLicenseForm').reset();
+            document.getElementById('sosLicAiMonthlyCredits').value = 2000;
             document.getElementById('sosLicPrimaryColor').value = '{{ sos_comercial_default_branding.primary_color }}';
             document.getElementById('sosLicSecondaryColor').value = '{{ sos_comercial_default_branding.secondary_color }}';
             document.getElementById('sosLicAppTitle').value = '{{ sos_comercial_default_branding.app_title }}';
@@ -4715,6 +4735,7 @@
             document.getElementById('sosLicExpiresAt').value = (lic.expires_at || '').slice(0, 10);
             document.getElementById('sosLicMaxUsers').value = lic.max_users;
             document.getElementById('sosLicOfflineGraceDays').value = lic.offline_grace_days;
+            document.getElementById('sosLicAiMonthlyCredits').value = lic.ai_monthly_credits ?? 2000;
             document.getElementById('sosLicOdooBaseUrl').value = lic.odoo_base_url;
             document.getElementById('sosLicOdooDatabase').value = lic.odoo_database;
             document.getElementById('sosLicOdooVersion').value = lic.odoo_version;
@@ -4749,6 +4770,7 @@
                 expires_at: document.getElementById('sosLicExpiresAt').value || null,
                 max_users: parseInt(document.getElementById('sosLicMaxUsers').value, 10) || 5,
                 offline_grace_days: parseInt(document.getElementById('sosLicOfflineGraceDays').value, 10) || 7,
+                ai_monthly_credits: parseInt(document.getElementById('sosLicAiMonthlyCredits').value, 10) || 0,
                 odoo_base_url: document.getElementById('sosLicOdooBaseUrl').value.trim(),
                 odoo_database: document.getElementById('sosLicOdooDatabase').value.trim(),
                 odoo_version: document.getElementById('sosLicOdooVersion').value,
