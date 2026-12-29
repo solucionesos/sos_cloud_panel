@@ -398,3 +398,115 @@ async def restore_local_backup_file(request: Request):
         "job_id": job_or_err,
         "message": f"Restauración de '{filename}' hacia '{target_db}' iniciada en segundo plano.",
     })
+
+
+@router.get("/api/backups/rclone/files")
+def list_rclone_backup_files_route(request: Request, remote: str = "", base_path: str = ""):
+    _require_auth(request)
+    try:
+        res = backup_manager.list_rclone_backup_files(remote=remote, base_path=base_path)
+        return JSONResponse({"ok": True, **res})
+    except ValueError as ve:
+        return JSONResponse({"ok": False, "message": str(ve), "files": []}, status_code=400)
+    except Exception as exc:
+        return JSONResponse({"ok": False, "message": str(exc), "files": []}, status_code=500)
+
+
+@router.post("/api/backups/rclone/restore")
+async def restore_rclone_backup_file(request: Request):
+    _require_auth(request)
+    data = await request.json()
+    _verify_master_key(request, data.get("admin_password", ""), "backups.rclone_restore")
+
+    remote = str(data.get("remote") or "").strip()
+    base_path = str(data.get("base_path") or "").strip()
+    rel_path = str(data.get("rel_path") or "").strip()
+    target_db = str(data.get("target_db") or "").strip()
+    pg_container = str(data.get("pg_container") or "").strip()
+    overwrite = bool(data.get("overwrite"))
+    restore_filestore = bool(data.get("restore_filestore", True))
+    odoo_container = str(data.get("odoo_container") or "").strip()
+    neutralize = bool(data.get("neutralize"))
+    age_private_key = str(data.get("age_private_key") or "").strip()
+    confirm_target_db = str(data.get("confirm_target_db") or "").strip()
+
+    if not legacy_backups.DB_NAME_RE.match(target_db) or target_db in legacy_backups.PROTECTED_DATABASES:
+        return JSONResponse({"ok": False, "message": "Nombre de base de datos destino inválido o protegido."}, status_code=400)
+
+    try:
+        rem_norm, clean_bp = backup_manager._validate_rclone_remote_and_path(remote, base_path)
+        _, clean_rel = backup_manager._validate_rclone_remote_and_path(rem_norm, rel_path)
+    except ValueError as ve:
+        return JSONResponse({"ok": False, "message": str(ve)}, status_code=400)
+
+    filename = os.path.basename(clean_rel)
+    if not filename or not backup_manager.has_allowed_backup_extension(filename):
+        return JSONResponse({"ok": False, "message": "Formato de archivo remoto no soportado para restauración."}, status_code=400)
+
+    if filename.lower().endswith(".age") and not age_private_key.startswith("AGE-SECRET-KEY-1"):
+        return JSONResponse(
+            {"ok": False, "message": "Este backup está cifrado con age. Ingrese la llave privada (AGE-SECRET-KEY-1...)."},
+            status_code=400,
+        )
+
+    if overwrite and confirm_target_db != target_db:
+        return JSONResponse(
+            {"ok": False, "message": f"Para sobreescribir debe confirmar escribiendo exactamente '{target_db}'."},
+            status_code=400,
+        )
+
+    # Pre-chequeo rápido de existencia en PostgreSQL si overwrite=False
+    if not overwrite:
+        try:
+            inst = legacy_backups._resolve_pg_instance(target_db, pg_container)
+            client = docker.from_env()
+            pg_obj = legacy_backups._find_postgres_container(client, (inst or {}).get("container_name") or pg_container)
+            if pg_obj:
+                pg_user = (inst or {}).get("user") or discovery.PG_USER
+                pg_pwd = (inst or {}).get("password") if inst is not None else discovery.PG_PASSWORD
+                safe_lit = target_db.replace("'", "''")
+                code_ex, out_ex = backup_manager._exec_pg_simple(
+                    client, pg_obj.id, pg_user, pg_pwd, "postgres",
+                    f"SELECT 1 FROM pg_database WHERE datname = '{safe_lit}';",
+                )
+                if code_ex == 0 and out_ex.strip() == "1":
+                    return JSONResponse(
+                        {
+                            "ok": False,
+                            "message": f"La base de datos '{target_db}' ya existe. Elija otro nombre o active la opción de sobreescribir.",
+                        },
+                        status_code=409,
+                    )
+        except Exception:
+            pass
+
+    source_label = f"rclone:{rem_norm}{clean_bp}/{clean_rel}" if clean_bp else f"rclone:{rem_norm}{clean_rel}"
+    started, job_or_err = backup_manager.trigger_async_restore(
+        src_path="",
+        source_label=source_label,
+        target_db=target_db,
+        pg_container=pg_container,
+        overwrite=overwrite,
+        restore_filestore=restore_filestore,
+        odoo_container_name=odoo_container,
+        neutralize=neutralize,
+        age_private_key=age_private_key,
+        rclone_remote=rem_norm,
+        rclone_base_path=clean_bp,
+        rclone_rel_path=clean_rel,
+    )
+    if not started:
+        return JSONResponse({"ok": False, "message": job_or_err}, status_code=409)
+
+    audit.log_event(
+        request,
+        "backups.rclone_restore",
+        target=f"{source_label} -> {target_db}",
+        status="ok",
+        detail=f"Job={job_or_err} • Overwrite={overwrite} • Filestore={restore_filestore} • Neutralize={neutralize}",
+    )
+    return JSONResponse({
+        "ok": True,
+        "job_id": job_or_err,
+        "message": f"Descarga y restauración de '{filename}' desde {rem_norm} hacia '{target_db}' iniciada en segundo plano.",
+    })

@@ -785,6 +785,35 @@
                     </table>
                 </div>
             </div>
+
+            <div class="proc-panel" style="margin-top:1.4rem;">
+                <div class="proc-toolbar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.6rem;">
+                    <strong style="color:var(--sos-secondary);font-size:0.93rem;">☁️ Copias Remotas en Google Drive / rclone <span class="pill" id="bkpRcloneCountPill" style="margin-left:0.35rem;">Sin cargar</span></strong>
+                    <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;">
+                        <select id="bkpRcloneRemoteSel" style="min-height:34px;padding:0.25rem 0.55rem;border:1px solid #d1d5db;border-radius:8px;font-size:0.79rem;background:#fff;"></select>
+                        <input type="text" id="bkpRclonePathInput" placeholder="Ruta base (ej. Backup/sos_cloud_panel)" style="min-height:34px;padding:0.25rem 0.6rem;border:1px solid #d1d5db;border-radius:8px;font-size:0.79rem;width:220px;">
+                        <input type="text" id="bkpRcloneFilterInput" oninput="renderRcloneFilesTable()" placeholder="Filtrar BD o archivo..." style="min-height:34px;padding:0.25rem 0.6rem;border:1px solid #d1d5db;border-radius:8px;font-size:0.79rem;width:165px;">
+                        <button type="button" class="btn-sso" id="bkpRcloneLoadBtn" style="min-height:34px;padding:0.35rem 0.85rem;font-size:0.8rem;" onclick="fetchRcloneBackupFiles(this)">🔄 Cargar desde Drive</button>
+                    </div>
+                </div>
+                <div id="bkpRcloneErrorBox" style="display:none;margin:0.55rem 0.9rem 0.2rem;padding:0.6rem 0.85rem;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:0.79rem;"></div>
+                <div class="table-scroll" style="max-height:340px;">
+                    <table class="proc-table">
+                        <thead>
+                            <tr>
+                                <th>Base de Datos / Servidor</th>
+                                <th>Archivo en Drive</th>
+                                <th>Tamaño</th>
+                                <th>Fecha</th>
+                                <th>Acciones</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bkpRcloneFilesTbody">
+                            <tr><td colspan="5" style="text-align:center;padding:1.15rem;color:var(--sos-muted);">Haga clic en <strong>"Cargar desde Drive"</strong> para explorar los backups disponibles en Google Drive (rclone).</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </section>
 
         <section id="tab-amenazas" class="tab-panel">
@@ -1851,9 +1880,13 @@
                     <div><strong>Archivo origen:</strong> <code id="rsSourceLabel">--</code></div>
                     <div style="color:var(--sos-muted);margin-top:0.15rem;" id="rsSourceMeta">--</div>
                 </div>
+                <input type="hidden" id="rsSourceKind" value="local">
                 <input type="hidden" id="rsSourceDb">
                 <input type="hidden" id="rsSourceFilename">
                 <input type="hidden" id="rsSourceEncrypted">
+                <input type="hidden" id="rsRcloneRemote">
+                <input type="hidden" id="rsRcloneBasePath">
+                <input type="hidden" id="rsRcloneRelPath">
 
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
                     <div class="field-group">
@@ -2929,6 +2962,21 @@
 
                 const remotes = d.rclone_remotes || [];
                 document.getElementById('bkpRemotesDetectedPill').innerText = remotes.length ? `rclone: ${remotes.join(', ')}` : 'Sin remotos rclone';
+                const rcSel = document.getElementById('bkpRcloneRemoteSel');
+                if (rcSel) {
+                    const prevRc = rcSel.value;
+                    const rcOpts = remotes.length
+                        ? remotes.map(r => `<option value="${escHtml(r)}">${escHtml(r)}</option>`)
+                        : ['<option value="">Sin remotos rclone</option>'];
+                    rcSel.innerHTML = rcOpts.join('');
+                    if (prevRc && remotes.includes(prevRc)) rcSel.value = prevRc;
+                    else if (p.rclone_remote && remotes.includes(p.rclone_remote)) rcSel.value = p.rclone_remote;
+                }
+                const rcPathIn = document.getElementById('bkpRclonePathInput');
+                if (rcPathIn && !rcPathIn.dataset.touched) {
+                    rcPathIn.value = p.rclone_base_path || 'Backup/sos_cloud_panel';
+                    rcPathIn.dataset.touched = '1';
+                }
                 const pills = [];
                 if (p.local_enabled) pills.push(`<span class="pill pill-running">💿 Local (ret: ${p.local_retention_count})</span>`);
                 if (p.rclone_enabled) pills.push(`<span class="pill pill-running">☁️ rclone (${escHtml(p.rclone_remote || '--')})</span>`);
@@ -3142,44 +3190,153 @@
             if (!checked) document.getElementById('rsConfirmTargetDb').value = '';
         }
 
-        function openRestoreBackupModal(fileIdx) {
+        let cachedRcloneFiles = [];
+
+        function renderRcloneFilesTable() {
+            const tbody = document.getElementById('bkpRcloneFilesTbody');
+            if (!tbody) return;
+            const q = (document.getElementById('bkpRcloneFilterInput')?.value || '').trim().toLowerCase();
+            const list = q
+                ? cachedRcloneFiles.filter(f =>
+                    (f.db_name || '').toLowerCase().includes(q) ||
+                    (f.filename || '').toLowerCase().includes(q) ||
+                    (f.server_slug || '').toLowerCase().includes(q)
+                )
+                : cachedRcloneFiles;
+
+            if (!list.length) {
+                tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">${q ? 'Ningún backup en Drive coincide con el filtro.' : 'No se encontraron backups (.zip/.dump/.sql/.age) en esta ruta de Drive.'}</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = list.map(f => {
+                const idx = cachedRcloneFiles.indexOf(f);
+                const srvTag = f.server_slug ? `<div style="font-size:0.71rem;color:var(--sos-muted);">${escHtml(f.server_slug)}</div>` : '';
+                return `
+                    <tr>
+                        <td><strong>${escHtml(f.db_name)}</strong>${srvTag}</td>
+                        <td><code>${escHtml(f.filename)}</code> ${f.encrypted ? '<span class="pill pill-version">🔒 age</span>' : ''}</td>
+                        <td><strong>${f.size_mb} MB</strong></td>
+                        <td style="font-size:0.75rem;">${f.mtime ? fmtTs(f.mtime) : '--'}</td>
+                        <td>
+                            <button type="button" class="btn-secondary" style="min-height:28px;padding:0.2rem 0.65rem;font-size:0.74rem;color:#065f46;border-color:#a7f3d0;" onclick="openRestoreRcloneBackupModal(${idx})">♻️ Restaurar</button>
+                        </td>
+                    </tr>`;
+            }).join('');
+        }
+
+        async function fetchRcloneBackupFiles(btn) {
+            const errBox = document.getElementById('bkpRcloneErrorBox');
+            const tbody = document.getElementById('bkpRcloneFilesTbody');
+            const countPill = document.getElementById('bkpRcloneCountPill');
+            const remote = (document.getElementById('bkpRcloneRemoteSel')?.value || '').trim();
+            const basePath = (document.getElementById('bkpRclonePathInput')?.value || '').trim();
+
+            if (errBox) errBox.style.display = 'none';
+            const origText = btn ? btn.innerText : '';
+            if (btn) { btn.disabled = true; btn.innerText = '⏳ Consultando Drive...'; }
+            if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:1.15rem;color:var(--sos-muted);">⏳ Listando archivos en Google Drive vía rclone...</td></tr>';
+
+            try {
+                const qs = new URLSearchParams();
+                if (remote) qs.set('remote', remote);
+                if (basePath) qs.set('base_path', basePath);
+                const res = await fetch('/api/backups/rclone/files?' + qs.toString());
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    cachedRcloneFiles = [];
+                    if (countPill) countPill.innerText = 'Error';
+                    if (errBox) {
+                        errBox.style.display = 'block';
+                        errBox.innerText = data.message || data.detail || 'No se pudo consultar Google Drive / rclone.';
+                    }
+                    if (tbody) tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">No se pudieron cargar archivos desde Drive.</td></tr>';
+                    return;
+                }
+                cachedRcloneFiles = data.files || [];
+                if (countPill) countPill.innerText = `${cachedRcloneFiles.length} archivo${cachedRcloneFiles.length === 1 ? '' : 's'} (${data.total_mb ?? 0} MB)`;
+                renderRcloneFilesTable();
+            } catch (err) {
+                cachedRcloneFiles = [];
+                if (errBox) {
+                    errBox.style.display = 'block';
+                    errBox.innerText = 'Error de conexión consultando rclone.';
+                }
+            } finally {
+                if (btn) { btn.disabled = false; btn.innerText = origText; }
+            }
+        }
+
+        function _populateRestoreModalCommon(meta) {
             const d = cachedBackupOverview || {};
-            const f = (d.local_files || [])[fileIdx];
-            if (!f) return;
+            document.getElementById('rsSourceKind').value = meta.kind;
+            document.getElementById('rsSourceDb').value = meta.db_name || '';
+            document.getElementById('rsSourceFilename').value = meta.filename || '';
+            document.getElementById('rsSourceEncrypted').value = meta.encrypted ? '1' : '0';
+            document.getElementById('rsRcloneRemote').value = meta.remote || '';
+            document.getElementById('rsRcloneBasePath').value = meta.base_path || '';
+            document.getElementById('rsRcloneRelPath').value = meta.rel_path || '';
+            document.getElementById('rsSourceLabel').innerText = meta.label;
+            document.getElementById('rsSourceMeta').innerText = meta.submeta;
+            document.getElementById('rsTargetDb').value = meta.db_name || '';
 
-            document.getElementById('rsSourceDb').value = f.db_name;
-            document.getElementById('rsSourceFilename').value = f.filename;
-            document.getElementById('rsSourceEncrypted').value = f.encrypted ? '1' : '0';
-            document.getElementById('rsSourceLabel').innerText = `${f.db_name}/${f.filename}`;
-            document.getElementById('rsSourceMeta').innerText = `Tamaño: ${f.size_mb} MB • Formato: ${(f.format || 'archivo').toUpperCase()}${f.encrypted ? ' • Cifrado age 🔒' : ''}`;
-            document.getElementById('rsTargetDb').value = f.db_name;
-
-            // Instancias PostgreSQL
             const pgSel = document.getElementById('rsPgContainer');
             const pgs = d.postgres_instances || [];
             pgSel.innerHTML = (pgs.length ? pgs : ['']).map(p => `<option value="${escHtml(p)}">${escHtml(p || 'Automático')}</option>`).join('');
 
-            // Contenedores Odoo
             const odooSel = document.getElementById('rsOdooContainer');
             const odoos = d.odoo_containers || [];
             odooSel.innerHTML = ['<option value="">Auto-detectar contenedor Odoo</option>']
                 .concat(odoos.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`))
                 .join('');
 
-            const isZip = (f.format === 'zip') || f.filename.toLowerCase().endsWith('.zip') || f.filename.toLowerCase().endsWith('.zip.age');
+            const fnLow = (meta.filename || '').toLowerCase();
+            const isZip = (meta.format === 'zip') || fnLow.endsWith('.zip') || fnLow.endsWith('.zip.age');
             document.getElementById('rsFilestoreBox').style.display = isZip ? 'flex' : 'none';
             document.getElementById('rsRestoreFilestore').checked = isZip;
 
             document.getElementById('rsOverwrite').checked = false;
             onRestoreOverwriteToggle();
             document.getElementById('rsNeutralize').checked = false;
-            document.getElementById('rsAgeKeyGroup').style.display = f.encrypted ? 'block' : 'none';
+            document.getElementById('rsAgeKeyGroup').style.display = meta.encrypted ? 'block' : 'none';
             document.getElementById('rsAgePrivateKey').value = '';
             document.getElementById('rsMasterPass').value = '';
             document.getElementById('rsFeedback').style.display = 'none';
             document.getElementById('rsSubmitBtn').disabled = false;
 
             document.getElementById('restoreBackupModal').classList.add('active');
+        }
+
+        function openRestoreBackupModal(fileIdx) {
+            const d = cachedBackupOverview || {};
+            const f = (d.local_files || [])[fileIdx];
+            if (!f) return;
+            _populateRestoreModalCommon({
+                kind: 'local',
+                db_name: f.db_name,
+                filename: f.filename,
+                encrypted: !!f.encrypted,
+                format: f.format,
+                label: `💿 Local: ${f.db_name}/${f.filename}`,
+                submeta: `Tamaño: ${f.size_mb} MB • Formato: ${(f.format || 'archivo').toUpperCase()}${f.encrypted ? ' • Cifrado age 🔒' : ''}`,
+            });
+        }
+
+        function openRestoreRcloneBackupModal(fileIdx) {
+            const f = cachedRcloneFiles[fileIdx];
+            if (!f) return;
+            const fullPath = f.base_path ? `${f.remote}${f.base_path}/${f.rel_path}` : `${f.remote}${f.rel_path}`;
+            _populateRestoreModalCommon({
+                kind: 'rclone',
+                db_name: f.db_name,
+                filename: f.filename,
+                encrypted: !!f.encrypted,
+                format: f.format,
+                remote: f.remote,
+                base_path: f.base_path,
+                rel_path: f.rel_path,
+                label: `☁️ Drive (rclone): ${fullPath}`,
+                submeta: `Tamaño: ${f.size_mb} MB • Formato: ${(f.format || 'archivo').toUpperCase()}${f.encrypted ? ' • Cifrado age 🔒' : ''} • Se descargará automáticamente antes de restaurar`,
+            });
         }
 
         async function submitRestoreBackupUI(btn) {
@@ -3191,6 +3348,7 @@
                 fb.innerText = msg;
             };
 
+            const kind = document.getElementById('rsSourceKind').value || 'local';
             const source_db = document.getElementById('rsSourceDb').value;
             const filename = document.getElementById('rsSourceFilename').value;
             const target_db = document.getElementById('rsTargetDb').value.trim();
@@ -3209,25 +3367,43 @@
             if (isEnc && !age_private_key) return showFb(false, 'Ingrese la llave privada age para descifrar este backup.');
             if (!admin_password) return showFb(false, 'Ingrese la clave maestra del panel.');
 
+            const endpoint = kind === 'rclone' ? '/api/backups/rclone/restore' : '/api/backups/local/restore';
+            const payload = kind === 'rclone'
+                ? {
+                    remote: document.getElementById('rsRcloneRemote').value,
+                    base_path: document.getElementById('rsRcloneBasePath').value,
+                    rel_path: document.getElementById('rsRcloneRelPath').value,
+                    target_db,
+                    pg_container,
+                    overwrite,
+                    confirm_target_db,
+                    restore_filestore,
+                    odoo_container,
+                    neutralize,
+                    age_private_key,
+                    admin_password,
+                }
+                : {
+                    source_db,
+                    filename,
+                    target_db,
+                    pg_container,
+                    overwrite,
+                    confirm_target_db,
+                    restore_filestore,
+                    odoo_container,
+                    neutralize,
+                    age_private_key,
+                    admin_password,
+                };
+
             btn.disabled = true;
             fb.style.display = 'none';
             try {
-                const res = await fetch('/api/backups/local/restore', {
+                const res = await fetch(endpoint, {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({
-                        source_db,
-                        filename,
-                        target_db,
-                        pg_container,
-                        overwrite,
-                        confirm_target_db,
-                        restore_filestore,
-                        odoo_container,
-                        neutralize,
-                        age_private_key,
-                        admin_password,
-                    }),
+                    body: JSON.stringify(payload),
                 });
                 const data = await res.json();
                 if (!res.ok || !data.ok) {

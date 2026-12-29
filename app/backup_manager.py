@@ -1200,6 +1200,156 @@ def _restore_filestore_to_container(
     return True, f"Filestore restaurado en {odoo_container.name}:{dest_dir} ({file_count} archivos)"
 
 
+def _validate_rclone_remote_and_path(remote: str, rel_path: str = "") -> Tuple[str, str]:
+    rem = str(remote or "").strip()
+    if not rem:
+        raise ValueError("No se especificó un remoto rclone.")
+    if not rem.endswith(":"):
+        rem += ":"
+    available = list_rclone_remotes()
+    if available and rem not in available:
+        raise ValueError(f"El remoto rclone '{rem}' no está configurado en el servidor.")
+    if rem.startswith("-") or any(c in rem for c in ("\n", "\r", "\x00")):
+        raise ValueError("Nombre de remoto rclone inválido.")
+
+    clean_rel = str(rel_path or "").strip().replace("\\", "/").strip("/")
+    if clean_rel:
+        parts = clean_rel.split("/")
+        if any(p in ("", ".", "..") for p in parts) or clean_rel.startswith("-") or any(c in clean_rel for c in ("\n", "\r", "\x00")):
+            raise ValueError("Ruta remota rclone inválida.")
+    return rem, clean_rel
+
+
+def _parse_iso_mtime(val: str) -> int:
+    s = str(val or "").strip()
+    if not s:
+        return 0
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        return int(datetime.fromisoformat(s).timestamp())
+    except Exception:
+        return 0
+
+
+def list_rclone_backup_files(remote: str = "", base_path: str = "") -> Dict[str, Any]:
+    if not shutil.which("rclone"):
+        raise RuntimeError("El binario 'rclone' no está disponible en el contenedor.")
+
+    policy = get_backup_policy(mask_secrets=False)
+    rem_in = (remote or policy.get("rclone_remote") or "").strip()
+    if not rem_in:
+        remotes = list_rclone_remotes()
+        if remotes:
+            rem_in = remotes[0]
+    if not rem_in:
+        raise RuntimeError("No hay ningún remoto rclone configurado.")
+
+    bp_in = (base_path if base_path != "" else (policy.get("rclone_base_path") or "Backup/sos_cloud_panel")).strip()
+    rem, clean_bp = _validate_rclone_remote_and_path(rem_in, bp_in)
+    target_dir = f"{rem}{clean_bp}" if clean_bp else rem
+
+    res = subprocess.run(
+        _resolve_rclone_cmd_base() + ["lsjson", "--recursive", "--files-only", "--no-mimetype", "--fast-list", target_dir],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout or "").strip()
+        if "directory not found" in err.lower() or "not found" in err.lower():
+            return {"remote": rem, "base_path": clean_bp, "files": [], "total_mb": 0.0}
+        raise RuntimeError(f"Error listando '{target_dir}': {err[:220]}")
+
+    try:
+        raw_items = json.loads(res.stdout or "[]")
+    except Exception as exc:
+        raise RuntimeError(f"Respuesta inválida de rclone lsjson: {exc}")
+
+    items: List[Dict[str, Any]] = []
+    for entry in raw_items:
+        if entry.get("IsDir"):
+            continue
+        rel = str(entry.get("Path") or entry.get("Name") or "").replace("\\", "/").strip("/")
+        fname = os.path.basename(rel)
+        if not fname or fname.endswith(".manifest.json") or not has_allowed_backup_extension(fname):
+            continue
+        parts = rel.split("/")
+        if len(parts) >= 3:
+            server_slug = parts[-3]
+            db_name = parts[-2]
+        elif len(parts) == 2:
+            server_slug = ""
+            db_name = parts[-2]
+        else:
+            server_slug = ""
+            m_db = re.match(r"^([A-Za-z0-9_.\-]+?)_\d{4}-\d{2}-\d{2}", fname)
+            db_name = m_db.group(1) if m_db else split_backup_extension(fname)[0]
+
+        size_bytes = int(entry.get("Size") or 0)
+        low = fname.lower()
+        if low.endswith(".zip") or low.endswith(".zip.age"):
+            fmt_kind = "zip"
+        elif low.endswith(".dump") or low.endswith(".dump.age"):
+            fmt_kind = "dump"
+        elif low.endswith(".sql") or low.endswith(".sql.age"):
+            fmt_kind = "sql"
+        else:
+            fmt_kind = "other"
+
+        items.append({
+            "remote": rem,
+            "base_path": clean_bp,
+            "rel_path": rel,
+            "server_slug": server_slug,
+            "db_name": db_name,
+            "filename": fname,
+            "size_mb": round(size_bytes / (1024 * 1024), 2),
+            "mtime": _parse_iso_mtime(entry.get("ModTime") or ""),
+            "encrypted": low.endswith(".age"),
+            "format": fmt_kind,
+        })
+
+    items.sort(key=lambda x: x["mtime"], reverse=True)
+    total_mb = round(sum(f["size_mb"] for f in items), 2)
+    return {"remote": rem, "base_path": clean_bp, "files": items, "total_mb": total_mb}
+
+
+def _download_rclone_file(remote: str, base_path: str, rel_path: str, dest_dir: str) -> str:
+    if not shutil.which("rclone"):
+        raise RuntimeError("El binario 'rclone' no está disponible en el contenedor.")
+    rem, clean_bp = _validate_rclone_remote_and_path(remote, base_path)
+    _, clean_rel = _validate_rclone_remote_and_path(rem, rel_path)
+    if not clean_rel:
+        raise RuntimeError("Ruta del archivo remoto vacía.")
+    fname = sanitize_backup_filename(os.path.basename(clean_rel))
+    if not fname or not has_allowed_backup_extension(fname):
+        raise RuntimeError("Extensión de archivo remoto no permitida.")
+
+    full_remote = f"{rem}{clean_bp}/{clean_rel}" if clean_bp else f"{rem}{clean_rel}"
+    dest_path = os.path.join(dest_dir, fname)
+
+    res = subprocess.run(
+        _resolve_rclone_cmd_base() + [
+            "copyto",
+            full_remote,
+            dest_path,
+            "--retries", "4",
+            "--low-level-retries", "8",
+            "--retries-sleep", "10s",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=3600,
+        check=False,
+    )
+    if res.returncode != 0 or not os.path.isfile(dest_path) or os.path.getsize(dest_path) == 0:
+        err = (res.stderr or res.stdout or "").strip()
+        raise RuntimeError(f"Error descargando desde rclone ({full_remote}): {err[:220]}")
+    return dest_path
+
+
 def _execute_restore_job(
     job_id: str,
     src_path: str,
@@ -1211,6 +1361,9 @@ def _execute_restore_job(
     odoo_container_name: str,
     neutralize: bool,
     age_private_key: str,
+    rclone_remote: str = "",
+    rclone_base_path: str = "",
+    rclone_rel_path: str = "",
 ) -> None:
     tmp_dir = tempfile.mkdtemp(prefix="sos_restore_")
     t0 = time.perf_counter()
@@ -1237,6 +1390,10 @@ def _execute_restore_job(
             raise RuntimeError(f"La base de datos '{target_db}' ya existe y la opción de sobreescribir no está activada.")
 
         work_file = src_path
+        if rclone_remote and rclone_rel_path:
+            _set_restore_state(step="downloading", detail=f"Descargando {os.path.basename(rclone_rel_path)} desde {rclone_remote} (rclone)...")
+            work_file = _download_rclone_file(rclone_remote, rclone_base_path, rclone_rel_path, tmp_dir)
+
         if work_file.lower().endswith(".age"):
             _set_restore_state(step="decrypting", detail="Descifrando backup con clave privada age...")
             work_file = _decrypt_file_with_age(work_file, age_private_key, tmp_dir)
@@ -1362,6 +1519,9 @@ def trigger_async_restore(
     odoo_container_name: str = "",
     neutralize: bool = False,
     age_private_key: str = "",
+    rclone_remote: str = "",
+    rclone_base_path: str = "",
+    rclone_rel_path: str = "",
 ) -> Tuple[bool, str]:
     if not _restore_lock.acquire(blocking=False):
         return False, "Ya hay una restauración en ejecución. Espere a que finalice."
@@ -1392,6 +1552,9 @@ def trigger_async_restore(
             "odoo_container_name": odoo_container_name,
             "neutralize": neutralize,
             "age_private_key": age_private_key,
+            "rclone_remote": rclone_remote,
+            "rclone_base_path": rclone_base_path,
+            "rclone_rel_path": rclone_rel_path,
         },
         name=f"sos-restore-{job_id}",
         daemon=True,
