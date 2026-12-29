@@ -16,6 +16,7 @@ import secrets
 import shutil
 import socket as pysocket
 import subprocess
+import tarfile
 import tempfile
 import threading
 import time
@@ -33,6 +34,30 @@ import storage
 
 _logger = logging.getLogger("sos_backup_mgr")
 _run_lock = threading.Lock()
+_restore_lock = threading.Lock()
+_restore_state: Dict[str, Any] = {
+    "running": False,
+    "job_id": "",
+    "source": "",
+    "target_db": "",
+    "pg_container": "",
+    "step": "idle",
+    "detail": "",
+    "ok": None,
+    "error": "",
+    "started_at": 0,
+    "finished_at": 0,
+}
+
+ALLOWED_BACKUP_EXTENSIONS = (
+    ".zip.age",
+    ".dump.age",
+    ".sql.age",
+    ".zip",
+    ".dump",
+    ".sql",
+)
+SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9_.\-]")
 
 POLICY_KEY = "backup_policy_config"
 LOCAL_BACKUPS_ROOT = os.environ.get("PANEL_BACKUPS_DIR", "/app/backups" if os.path.isdir("/app") else os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backups")))
@@ -865,19 +890,510 @@ def list_local_backup_files() -> List[Dict[str, Any]]:
         if not os.path.isdir(full_dir):
             continue
         for fname in os.listdir(full_dir):
-            if fname.endswith(".manifest.json"):
+            if fname.endswith(".manifest.json") or fname.endswith(".part"):
                 continue
             fpath = os.path.join(full_dir, fname)
             if not os.path.isfile(fpath):
                 continue
             st = os.stat(fpath)
+            lower_fn = fname.lower()
+            if lower_fn.endswith(".zip") or lower_fn.endswith(".zip.age"):
+                fmt_kind = "zip"
+            elif lower_fn.endswith(".dump") or lower_fn.endswith(".dump.age"):
+                fmt_kind = "dump"
+            elif lower_fn.endswith(".sql") or lower_fn.endswith(".sql.age"):
+                fmt_kind = "sql"
+            else:
+                fmt_kind = "other"
             items.append({
                 "db_name": db_dir,
                 "filename": fname,
                 "rel_path": f"{db_dir}/{fname}",
                 "size_mb": round(st.st_size / (1024 * 1024), 2),
                 "mtime": int(st.st_mtime),
-                "encrypted": fname.endswith(".age"),
+                "encrypted": lower_fn.endswith(".age"),
+                "format": fmt_kind,
             })
     items.sort(key=lambda x: x["mtime"], reverse=True)
     return items
+
+
+# --- Subida manual y Restauración desde copias locales ---
+
+def get_restore_state() -> Dict[str, Any]:
+    return dict(_restore_state)
+
+
+def _set_restore_state(**kwargs: Any) -> None:
+    _restore_state.update(kwargs)
+
+
+def sanitize_backup_filename(raw_name: str) -> str:
+    base = os.path.basename(str(raw_name or "").strip().replace("\\", "/"))
+    cleaned = SAFE_FILENAME_RE.sub("_", base).strip(".")
+    return cleaned[:180]
+
+
+def has_allowed_backup_extension(filename: str) -> bool:
+    low = (filename or "").lower()
+    return any(low.endswith(ext) for ext in ALLOWED_BACKUP_EXTENSIONS)
+
+
+def split_backup_extension(filename: str) -> Tuple[str, str]:
+    low = filename.lower()
+    for ext in ALLOWED_BACKUP_EXTENSIONS:
+        if low.endswith(ext):
+            return filename[: -len(ext)], filename[-len(ext) :]
+    stem, ext = os.path.splitext(filename)
+    return stem, ext
+
+
+def resolve_local_backup_path(db_name: str, filename: str) -> str:
+    safe_db = os.path.basename(str(db_name or "").strip())
+    safe_fn = os.path.basename(str(filename or "").strip())
+    if not safe_db or not safe_fn or safe_db != db_name or safe_fn != filename or ".." in safe_fn or ".." in safe_db:
+        raise ValueError("Ruta de backup inválida.")
+    root_real = os.path.realpath(LOCAL_BACKUPS_ROOT)
+    candidate = os.path.realpath(os.path.join(root_real, safe_db, safe_fn))
+    if not candidate.startswith(root_real + os.sep):
+        raise ValueError("Ruta fuera del directorio de backups.")
+    return candidate
+
+
+def write_uploaded_backup_manifest(db_name: str, final_path: str, sha256_hex: str) -> str:
+    fname = os.path.basename(final_path)
+    low = fname.lower()
+    if low.endswith(".zip") or low.endswith(".zip.age"):
+        fmt = "zip"
+    elif low.endswith(".dump") or low.endswith(".dump.age"):
+        fmt = "dump"
+    else:
+        fmt = "sql"
+    ts_str = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
+    payload = {
+        "sos_backup_manifest": "1.0",
+        "source": "manual_upload",
+        "db_name": db_name,
+        "filename": fname,
+        "format": fmt,
+        "encrypted_age": low.endswith(".age"),
+        "size_bytes": os.path.getsize(final_path),
+        "sha256": sha256_hex,
+        "restore_tested": False,
+        "restore_ok": False,
+        "restore_detail": "Subido manualmente desde PC",
+        "created_at_utc": ts_str,
+    }
+    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    payload["signature_hmac_sha256"] = hmac.new(
+        SIGNING_SECRET.encode("utf-8"), canonical, hashlib.sha256
+    ).hexdigest()
+    manifest_path = final_path + ".manifest.json"
+    with open(manifest_path, "w", encoding="utf-8") as mf:
+        json.dump(payload, mf, indent=2, ensure_ascii=False)
+    return manifest_path
+
+
+def _decrypt_file_with_age(src_path: str, private_key: str, dest_dir: str) -> str:
+    if not shutil.which("age"):
+        raise RuntimeError("El binario 'age' no está disponible en el contenedor para descifrar el backup.")
+    key_clean = (private_key or "").strip()
+    if not key_clean.startswith("AGE-SECRET-KEY-1"):
+        raise RuntimeError("La llave privada age debe iniciar con 'AGE-SECRET-KEY-1...'.")
+    base_name = os.path.basename(src_path)
+    if base_name.lower().endswith(".age"):
+        base_name = base_name[:-4]
+    dest_path = os.path.join(dest_dir, base_name)
+    key_file = os.path.join(dest_dir, f".age_key_{secrets.token_hex(6)}")
+    fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as kf:
+            kf.write(key_clean + "\n")
+        res = subprocess.run(
+            ["age", "-d", "-i", key_file, "-o", dest_path, src_path],
+            capture_output=True,
+            text=True,
+            timeout=1800,
+            check=False,
+        )
+        if res.returncode != 0 or not os.path.isfile(dest_path) or os.path.getsize(dest_path) == 0:
+            raise RuntimeError(f"Error descifrando con age: {(res.stderr or res.stdout or 'clave incorrecta').strip()[:200]}")
+        return dest_path
+    finally:
+        try:
+            os.remove(key_file)
+        except OSError:
+            pass
+
+
+def _safe_extract_odoo_zip(zip_path: str, extract_dir: str, extract_filestore: bool) -> Tuple[str, Optional[str]]:
+    """Extrae de forma segura dump.sql (o .dump) y opcionalmente filestore/ evitando Zip Slip."""
+    if not zipfile.is_zipfile(zip_path):
+        raise RuntimeError("El archivo ZIP no es válido o está corrupto.")
+
+    dump_file: Optional[str] = None
+    filestore_root = os.path.join(extract_dir, "filestore")
+    has_filestore = False
+    extract_real = os.path.realpath(extract_dir)
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            name = (info.filename or "").replace("\\", "/")
+            if not name or name.startswith("/") or ".." in name.split("/"):
+                continue
+            # Omitir symlinks dentro del ZIP
+            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                continue
+
+            norm = name.lstrip("./")
+            is_dump_candidate = norm.lower() in ("dump.sql", "dump.dump") or (
+                "/" not in norm and (norm.lower().endswith(".sql") or norm.lower().endswith(".dump"))
+            )
+            is_filestore_entry = norm.startswith("filestore/") and not info.is_dir()
+
+            if is_dump_candidate and dump_file is None:
+                target = os.path.realpath(os.path.join(extract_real, os.path.basename(norm)))
+                if not target.startswith(extract_real + os.sep):
+                    continue
+                with zf.open(info, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst, length=1024 * 1024)
+                dump_file = target
+            elif extract_filestore and is_filestore_entry:
+                rel = norm[len("filestore/") :]
+                if not rel or rel.startswith("/") or ".." in rel.split("/"):
+                    continue
+                target = os.path.realpath(os.path.join(filestore_root, rel))
+                fs_real = os.path.realpath(filestore_root)
+                if not target.startswith(fs_real + os.sep):
+                    continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with zf.open(info, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst, length=512 * 1024)
+                has_filestore = True
+
+    if not dump_file or not os.path.isfile(dump_file):
+        raise RuntimeError("El archivo ZIP no contiene un 'dump.sql' ni un archivo '.dump' en su raíz.")
+
+    return dump_file, (filestore_root if has_filestore else None)
+
+
+def _is_pg_custom_dump(filepath: str) -> bool:
+    try:
+        with open(filepath, "rb") as f:
+            return f.read(5) == b"PGDMP"
+    except OSError:
+        return False
+
+
+def _detect_odoo_data_dir(client: docker.DockerClient, odoo_container) -> str:
+    try:
+        exec_id = client.api.exec_create(
+            odoo_container.id,
+            ["sh", "-c", "grep -E '^\\s*data_dir\\s*=' /etc/odoo/odoo.conf 2>/dev/null | head -n 1"],
+            stdout=True,
+            stderr=False,
+        )["Id"]
+        out = client.api.exec_start(exec_id).decode("utf-8", errors="replace").strip()
+        if "=" in out:
+            val = out.split("=", 1)[1].strip()
+            if val.startswith("/"):
+                return val.rstrip("/")
+    except Exception:
+        pass
+    return "/var/lib/odoo"
+
+
+def _find_target_odoo_container(client: docker.DockerClient, target_db: str, preferred_name: str = ""):
+    if preferred_name:
+        try:
+            c = client.containers.get(preferred_name)
+            if c.status == "running":
+                return c
+        except Exception:
+            return None
+
+    candidates = []
+    for c in client.containers.list(filters={"status": "running"}):
+        image_str = str((c.attrs.get("Config") or {}).get("Image") or c.attrs.get("Image") or "").lower()
+        name_l = c.name.lower()
+        if "odoo" in image_str or "odoo" in name_l:
+            if "postgres" not in name_l and "sos_cloud_panel" not in name_l:
+                candidates.append(c)
+
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+
+    # Preferir el contenedor cuyo odoo.conf mencione target_db o cuyo filestore ya tenga target_db
+    for c in candidates:
+        try:
+            exec_id = client.api.exec_create(
+                c.id,
+                ["sh", "-c", "cat /etc/odoo/odoo.conf 2>/dev/null"],
+                stdout=True,
+                stderr=False,
+            )["Id"]
+            conf = client.api.exec_start(exec_id).decode("utf-8", errors="replace")
+            if re.search(rf"^\s*db_name\s*=\s*{re.escape(target_db)}\b", conf, re.MULTILINE):
+                return c
+            m_flt = re.search(r"^\s*dbfilter\s*=\s*(.+)$", conf, re.MULTILINE)
+            if m_flt:
+                pat = m_flt.group(1).strip()
+                if pat and pat not in (".*", "^.*$"):
+                    try:
+                        if re.search(pat, target_db):
+                            return c
+                    except re.error:
+                        pass
+        except Exception:
+            continue
+
+    return None
+
+
+def _restore_filestore_to_container(
+    client: docker.DockerClient,
+    odoo_container,
+    target_db: str,
+    filestore_src_dir: str,
+    overwrite: bool,
+    tmp_dir: str,
+) -> Tuple[bool, str]:
+    data_dir = _detect_odoo_data_dir(client, odoo_container)
+    dest_dir = f"{data_dir}/filestore/{target_db}"
+
+    prep_cmd = f'mkdir -p "{dest_dir}"'
+    if overwrite:
+        prep_cmd = f'mkdir -p "{dest_dir}" && find "{dest_dir}" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +'
+
+    exec_id = client.api.exec_create(odoo_container.id, ["sh", "-c", prep_cmd], user="root", stdout=True, stderr=True)["Id"]
+    client.api.exec_start(exec_id)
+    if (client.api.exec_inspect(exec_id).get("ExitCode") or 0) != 0:
+        return False, f"No se pudo preparar {dest_dir} en {odoo_container.name}"
+
+    tar_path = os.path.join(tmp_dir, "filestore.tar")
+    file_count = 0
+    with tarfile.open(tar_path, "w") as tf:
+        for root, _dirs, files in os.walk(filestore_src_dir):
+            for fname in files:
+                full_p = os.path.join(root, fname)
+                if os.path.islink(full_p) or not os.path.isfile(full_p):
+                    continue
+                rel_p = os.path.relpath(full_p, filestore_src_dir).replace("\\", "/")
+                tf.add(full_p, arcname=rel_p)
+                file_count += 1
+
+    with open(tar_path, "rb") as tar_f:
+        ok_put = odoo_container.put_archive(dest_dir, tar_f)
+    if not ok_put:
+        return False, f"put_archive falló al copiar filestore en {odoo_container.name}:{dest_dir}"
+
+    chown_id = client.api.exec_create(
+        odoo_container.id,
+        ["sh", "-c", f'chown -R odoo:odoo "{dest_dir}" 2>/dev/null || true'],
+        user="root",
+        stdout=True,
+        stderr=True,
+    )["Id"]
+    client.api.exec_start(chown_id)
+    return True, f"Filestore restaurado en {odoo_container.name}:{dest_dir} ({file_count} archivos)"
+
+
+def _execute_restore_job(
+    job_id: str,
+    src_path: str,
+    source_label: str,
+    target_db: str,
+    pg_container: str,
+    overwrite: bool,
+    restore_filestore: bool,
+    odoo_container_name: str,
+    neutralize: bool,
+    age_private_key: str,
+) -> None:
+    tmp_dir = tempfile.mkdtemp(prefix="sos_restore_")
+    t0 = time.perf_counter()
+    try:
+        _set_restore_state(step="validating", detail="Conectando a PostgreSQL y validando destino...")
+        inst = legacy_backups._resolve_pg_instance(target_db, pg_container)
+        client = docker.from_env()
+        target_pg_cname = (inst or {}).get("container_name") or pg_container
+        pg_obj = legacy_backups._find_postgres_container(client, target_pg_cname)
+        if not pg_obj:
+            raise RuntimeError("No se encontró contenedor PostgreSQL activo.")
+
+        pg_user = (inst or {}).get("user") or discovery.PG_USER
+        pg_password = (inst or {}).get("password") if inst is not None else discovery.PG_PASSWORD
+
+        # Verificar si la BD ya existe
+        safe_lit = target_db.replace("'", "''")
+        code_ex, out_ex = _exec_pg_simple(
+            client, pg_obj.id, pg_user, pg_password, "postgres",
+            f"SELECT 1 FROM pg_database WHERE datname = '{safe_lit}';",
+        )
+        db_exists = (code_ex == 0 and out_ex.strip() == "1")
+        if db_exists and not overwrite:
+            raise RuntimeError(f"La base de datos '{target_db}' ya existe y la opción de sobreescribir no está activada.")
+
+        work_file = src_path
+        if work_file.lower().endswith(".age"):
+            _set_restore_state(step="decrypting", detail="Descifrando backup con clave privada age...")
+            work_file = _decrypt_file_with_age(work_file, age_private_key, tmp_dir)
+
+        filestore_dir: Optional[str] = None
+        if work_file.lower().endswith(".zip"):
+            _set_restore_state(step="extracting", detail="Extrayendo dump SQL y filestore del archivo ZIP...")
+            extract_dir = os.path.join(tmp_dir, "unzipped")
+            os.makedirs(extract_dir, exist_ok=True)
+            dump_path, filestore_dir = _safe_extract_odoo_zip(work_file, extract_dir, extract_filestore=restore_filestore)
+        else:
+            dump_path = work_file
+
+        is_custom = _is_pg_custom_dump(dump_path)
+
+        safe_ident = '"' + target_db.replace('"', '""') + '"'
+        if db_exists:
+            _set_restore_state(step="preparing_db", detail=f"Cerrando conexiones y recreando BD '{target_db}'...")
+            _exec_pg_simple(
+                client, pg_obj.id, pg_user, pg_password, "postgres",
+                f"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{safe_lit}' AND pid <> pg_backend_pid();",
+            )
+            c_drop, o_drop = _exec_pg_simple(
+                client, pg_obj.id, pg_user, pg_password, "postgres",
+                f"DROP DATABASE IF EXISTS {safe_ident};",
+            )
+            if c_drop != 0:
+                raise RuntimeError(f"No se pudo eliminar la BD existente '{target_db}': {o_drop[:180]}")
+        else:
+            _set_restore_state(step="preparing_db", detail=f"Creando base de datos '{target_db}'...")
+
+        c_cr, o_cr = _exec_pg_simple(
+            client, pg_obj.id, pg_user, pg_password, "postgres",
+            f"CREATE DATABASE {safe_ident} ENCODING 'UTF8' TEMPLATE template0;",
+        )
+        if c_cr != 0:
+            raise RuntimeError(f"No se pudo crear la BD '{target_db}': {o_cr[:180]}")
+
+        _set_restore_state(
+            step="restoring_db",
+            detail=f"Importando datos en '{target_db}' ({'pg_restore' if is_custom else 'psql'})...",
+        )
+        if is_custom:
+            cmd = ["pg_restore", "-U", pg_user, "-d", target_db, "--no-owner", "--no-privileges"]
+        else:
+            cmd = ["psql", "-U", pg_user, "-d", target_db, "-q"]
+        _stream_file_to_pg_exec(client, pg_obj.id, cmd, pg_password, dump_path)
+
+        if neutralize:
+            _set_restore_state(step="neutralizing", detail="Neutralizando crons y servidores de correo...")
+            neut_sql = (
+                "UPDATE ir_cron SET active = false; "
+                "UPDATE ir_mail_server SET active = false; "
+                "INSERT INTO ir_config_parameter (key, value, create_uid, write_uid, create_date, write_date) "
+                "VALUES ('database.is_neutralized', 'True', 1, 1, NOW(), NOW()) "
+                "ON CONFLICT (key) DO UPDATE SET value = 'True', write_date = NOW();"
+            )
+            _exec_pg_simple(client, pg_obj.id, pg_user, pg_password, target_db, neut_sql)
+
+        fs_note = ""
+        if restore_filestore and filestore_dir and os.path.isdir(filestore_dir):
+            _set_restore_state(step="restoring_filestore", detail="Restaurando archivos del filestore en el contenedor Odoo...")
+            odoo_c = _find_target_odoo_container(client, target_db, odoo_container_name)
+            if odoo_c is not None:
+                fs_ok, fs_msg = _restore_filestore_to_container(client, odoo_c, target_db, filestore_dir, overwrite, tmp_dir)
+                fs_note = f" • {fs_msg}" if fs_ok else f" • Aviso filestore: {fs_msg}"
+            else:
+                fs_note = " • Aviso: filestore omitido (no se detectó contenedor Odoo destino; seleccione uno manualmente si lo requiere)"
+
+        _set_restore_state(step="verifying", detail="Verificando integridad de la base restaurada...")
+        check_sql = (
+            "SELECT json_build_object("
+            "'mods', (SELECT COUNT(*) FROM ir_module_module WHERE state='installed'),"
+            "'users', (SELECT COUNT(*) FROM res_users WHERE active=true),"
+            "'companies', (SELECT COUNT(*) FROM res_company)"
+            ");"
+        )
+        v_code, v_out = _exec_pg_simple(client, pg_obj.id, pg_user, pg_password, target_db, check_sql)
+        elapsed = round(time.perf_counter() - t0, 1)
+        summary_str = ""
+        if v_code == 0 and v_out:
+            try:
+                stats = json.loads(v_out.splitlines()[-1])
+                summary_str = f" ({stats.get('mods', 0)} módulos, {stats.get('users', 0)} usuarios, {stats.get('companies', 0)} empresas)"
+            except Exception:
+                pass
+
+        final_detail = f"Restauración completada en {elapsed}s en '{target_db}'{summary_str}{fs_note}"
+        if neutralize:
+            final_detail += " • Neutralizada"
+        _set_restore_state(
+            running=False,
+            step="done",
+            detail=final_detail,
+            ok=True,
+            error="",
+            finished_at=int(time.time()),
+        )
+        _logger.info("Restauración OK [%s] %s -> %s: %s", job_id, source_label, target_db, final_detail)
+    except Exception as exc:
+        err_msg = str(exc)
+        _logger.error("Fallo restauración [%s] %s -> %s: %s", job_id, source_label, target_db, err_msg)
+        _set_restore_state(
+            running=False,
+            step="failed",
+            detail=f"Error restaurando '{target_db}'",
+            ok=False,
+            error=err_msg[:400],
+            finished_at=int(time.time()),
+        )
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        _restore_lock.release()
+
+
+def trigger_async_restore(
+    src_path: str,
+    source_label: str,
+    target_db: str,
+    pg_container: str = "",
+    overwrite: bool = False,
+    restore_filestore: bool = True,
+    odoo_container_name: str = "",
+    neutralize: bool = False,
+    age_private_key: str = "",
+) -> Tuple[bool, str]:
+    if not _restore_lock.acquire(blocking=False):
+        return False, "Ya hay una restauración en ejecución. Espere a que finalice."
+    job_id = secrets.token_hex(4)
+    _set_restore_state(
+        running=True,
+        job_id=job_id,
+        source=source_label,
+        target_db=target_db,
+        pg_container=pg_container,
+        step="starting",
+        detail=f"Iniciando restauración de {source_label} en '{target_db}'...",
+        ok=None,
+        error="",
+        started_at=int(time.time()),
+        finished_at=0,
+    )
+    threading.Thread(
+        target=_execute_restore_job,
+        kwargs={
+            "job_id": job_id,
+            "src_path": src_path,
+            "source_label": source_label,
+            "target_db": target_db,
+            "pg_container": pg_container,
+            "overwrite": overwrite,
+            "restore_filestore": restore_filestore,
+            "odoo_container_name": odoo_container_name,
+            "neutralize": neutralize,
+            "age_private_key": age_private_key,
+        },
+        name=f"sos-restore-{job_id}",
+        daemon=True,
+    ).start()
+    return True, job_id

@@ -763,10 +763,12 @@
             </div>
 
             <div class="proc-panel">
-                <div class="proc-toolbar">
+                <div class="proc-toolbar" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.6rem;">
                     <strong style="color:var(--sos-secondary);font-size:0.93rem;">📂 Copias Locales Disponibles en el Servidor</strong>
+                    <button type="button" class="btn-sso" style="min-height:34px;padding:0.35rem 0.85rem;font-size:0.8rem;" onclick="openUploadBackupModal()">⬆️ Subir Backup desde PC</button>
                 </div>
-                <div class="table-scroll" style="max-height:280px;">
+                <div id="bkpRestoreBanner" style="display:none;margin:0.6rem 0.9rem 0.2rem;padding:0.65rem 0.9rem;border-radius:8px;font-size:0.81rem;"></div>
+                <div class="table-scroll" style="max-height:320px;">
                     <table class="proc-table">
                         <thead>
                             <tr>
@@ -1793,6 +1795,121 @@
         </div>
     </div>
 
+    <div class="modal-backdrop" id="uploadBackupModal">
+        <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:560px;">
+            <div class="modal-header" style="background:#51344D;color:#fff;">
+                <strong>⬆️ Subir Backup desde PC al Servidor</strong>
+                <button type="button" class="btn-close" style="min-height:32px;padding:0.3rem 0.75rem;" onclick="closeUploadBackupModal()">✕</button>
+            </div>
+            <form id="uploadBackupForm" onsubmit="event.preventDefault();return false;" style="padding:1.25rem;display:flex;flex-direction:column;gap:0.85rem;font-family:'Poppins',sans-serif;font-size:0.83rem;">
+                <div class="field-group">
+                    <label>Base de datos / carpeta destino en <code>./backups</code>:</label>
+                    <select id="upBkpDbSelect" onchange="onUploadDbSelectChange()" style="width:100%;padding:0.45rem;border:1px solid #d1d5db;border-radius:8px;"></select>
+                </div>
+                <div class="field-group" id="upBkpCustomDbGroup" style="display:none;">
+                    <label>Nombre de carpeta / BD nueva (letras, números, <code>_</code>, <code>-</code>):</label>
+                    <input type="text" id="upBkpCustomDb" placeholder="ej. cliente_prod">
+                </div>
+                <div class="field-group">
+                    <label>Archivo de respaldo (<code>.zip</code>, <code>.dump</code>, <code>.sql</code> o cifrado <code>.age</code>):</label>
+                    <input type="file" id="upBkpFile" accept=".zip,.dump,.sql,.age" style="padding:0.4rem;border:1px dashed #9ca3af;border-radius:8px;background:#f9fafb;">
+                    <div id="upBkpFileMeta" style="font-size:0.74rem;color:var(--sos-muted);margin-top:0.25rem;"></div>
+                </div>
+                <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.8rem;cursor:pointer;">
+                    <input type="checkbox" id="upBkpOverwrite"> Sobreescribir si ya existe un archivo con el mismo nombre
+                </label>
+                <div class="field-group">
+                    <label>Clave maestra del panel:</label>
+                    <input type="password" id="upBkpMasterPass" placeholder="••••••••••••" autocomplete="current-password">
+                </div>
+                <div id="upBkpProgressWrap" style="display:none;">
+                    <div style="display:flex;justify-content:space-between;font-size:0.76rem;margin-bottom:0.25rem;">
+                        <span id="upBkpProgressLabel">Subiendo...</span>
+                        <strong id="upBkpProgressPct">0%</strong>
+                    </div>
+                    <div style="height:8px;background:#e5e7eb;border-radius:999px;overflow:hidden;">
+                        <div id="upBkpProgressBar" style="height:100%;width:0%;background:var(--sos-primary,#7c3aed);transition:width 0.15s;"></div>
+                    </div>
+                </div>
+                <div id="upBkpFeedback" style="display:none;padding:0.6rem 0.8rem;border-radius:8px;font-size:0.8rem;"></div>
+                <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+                    <button type="button" class="btn-secondary" id="upBkpCancelBtn" onclick="closeUploadBackupModal()">Cancelar</button>
+                    <button type="button" class="btn-sso" id="upBkpSubmitBtn" onclick="submitUploadBackupUI()">⬆️ Subir al Listado</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal-backdrop" id="restoreBackupModal">
+        <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:600px;">
+            <div class="modal-header" style="background:#51344D;color:#fff;">
+                <strong>♻️ Restaurar Backup desde Copia Local</strong>
+                <button type="button" class="btn-close" style="min-height:32px;padding:0.3rem 0.75rem;" onclick="closeRestoreBackupModal()">✕</button>
+            </div>
+            <form id="restoreBackupForm" onsubmit="event.preventDefault();return false;" style="padding:1.25rem;max-height:80vh;overflow-y:auto;display:flex;flex-direction:column;gap:0.85rem;font-family:'Poppins',sans-serif;font-size:0.83rem;">
+                <div style="padding:0.65rem 0.85rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;font-size:0.79rem;">
+                    <div><strong>Archivo origen:</strong> <code id="rsSourceLabel">--</code></div>
+                    <div style="color:var(--sos-muted);margin-top:0.15rem;" id="rsSourceMeta">--</div>
+                </div>
+                <input type="hidden" id="rsSourceDb">
+                <input type="hidden" id="rsSourceFilename">
+                <input type="hidden" id="rsSourceEncrypted">
+
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
+                    <div class="field-group">
+                        <label>Nombre de la BD destino:</label>
+                        <input type="text" id="rsTargetDb" placeholder="ej. kaiteki_prod o kaiteki_test">
+                    </div>
+                    <div class="field-group">
+                        <label>Instancia PostgreSQL:</label>
+                        <select id="rsPgContainer" style="width:100%;padding:0.45rem;border:1px solid #d1d5db;border-radius:8px;"></select>
+                    </div>
+                </div>
+
+                <label style="display:flex;align-items:flex-start;gap:0.5rem;font-size:0.8rem;cursor:pointer;padding:0.55rem 0.7rem;border:1px solid #fecaca;background:#fef2f2;border-radius:8px;color:#991b1b;">
+                    <input type="checkbox" id="rsOverwrite" onchange="onRestoreOverwriteToggle()" style="margin-top:2px;">
+                    <span><strong>Sobreescribir si la BD destino ya existe</strong> (terminará conexiones activas y reemplazará todos los datos actuales).</span>
+                </label>
+
+                <div class="field-group" id="rsConfirmWrap" style="display:none;">
+                    <label style="color:#991b1b;">Confirmación: escriba exactamente el nombre de la BD destino para autorizar la sobreescritura:</label>
+                    <input type="text" id="rsConfirmTargetDb" placeholder="Nombre exacto de la BD destino">
+                </div>
+
+                <div id="rsFilestoreBox" style="padding:0.65rem 0.8rem;border:1px solid #e5e7eb;border-radius:8px;background:#f9fafb;display:flex;flex-direction:column;gap:0.55rem;">
+                    <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.8rem;cursor:pointer;">
+                        <input type="checkbox" id="rsRestoreFilestore" checked> <strong>Restaurar también el Filestore</strong> (adjuntos e imágenes incluidos en el .zip)
+                    </label>
+                    <div class="field-group" style="margin:0;">
+                        <label style="font-size:0.76rem;">Contenedor Odoo destino para el Filestore (opcional, auto-detectado si se deja vacío):</label>
+                        <select id="rsOdooContainer" style="width:100%;padding:0.4rem;border:1px solid #d1d5db;border-radius:8px;"></select>
+                    </div>
+                </div>
+
+                <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.8rem;cursor:pointer;">
+                    <input type="checkbox" id="rsNeutralize"> Neutralizar BD tras restaurar (desactiva crons y correos salientes; recomendado para copias de prueba)
+                </label>
+
+                <div class="field-group" id="rsAgeKeyGroup" style="display:none;">
+                    <label>🔒 Llave privada <code>age</code> para descifrar este respaldo (no se guarda en el servidor):</label>
+                    <input type="password" id="rsAgePrivateKey" placeholder="AGE-SECRET-KEY-1..." autocomplete="off">
+                </div>
+
+                <div class="field-group">
+                    <label>Clave maestra del panel (obligatoria):</label>
+                    <input type="password" id="rsMasterPass" placeholder="••••••••••••" autocomplete="current-password">
+                </div>
+
+                <div id="rsFeedback" style="display:none;padding:0.6rem 0.8rem;border-radius:8px;font-size:0.8rem;"></div>
+
+                <div style="display:flex;justify-content:flex-end;gap:0.6rem;">
+                    <button type="button" class="btn-secondary" onclick="closeRestoreBackupModal()">Cancelar</button>
+                    <button type="button" class="btn-sso" id="rsSubmitBtn" onclick="submitRestoreBackupUI(this)">♻️ Iniciar Restauración</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <div class="modal-backdrop" id="fixModal">
         <div class="modal-box" style="background:#fff;color:#2e1f14;max-width:620px;">
             <div class="modal-header" style="background:#51344D;color:#fff;">
@@ -2738,13 +2855,41 @@
         }
 
         let cachedBackupPolicy = null;
+        let cachedBackupOverview = null;
         let bkpPollTimer = null;
+
+        function renderRestoreBanner(rs) {
+            const banner = document.getElementById('bkpRestoreBanner');
+            if (!banner) return;
+            if (!rs || (!rs.running && rs.step === 'idle' && !rs.detail && !rs.error)) {
+                banner.style.display = 'none';
+                return;
+            }
+            banner.style.display = 'block';
+            if (rs.running) {
+                banner.style.background = '#fef3c7';
+                banner.style.border = '1px solid #f59e0b';
+                banner.style.color = '#92400e';
+                banner.innerHTML = `<strong>⏳ Restauración en curso (${escHtml(rs.source || '')} → ${escHtml(rs.target_db || '')}):</strong> ${escHtml(rs.detail || rs.step || 'Procesando...')}`;
+            } else if (rs.ok) {
+                banner.style.background = '#ecfdf5';
+                banner.style.border = '1px solid #10b981';
+                banner.style.color = '#065f46';
+                banner.innerHTML = `<strong>✅ Restauración exitosa:</strong> ${escHtml(rs.detail || '')}`;
+            } else {
+                banner.style.background = '#fef2f2';
+                banner.style.border = '1px solid #ef4444';
+                banner.style.color = '#991b1b';
+                banner.innerHTML = `<strong>❌ Error en restauración (${escHtml(rs.target_db || '')}):</strong> ${escHtml(rs.error || rs.detail || 'Error desconocido')}`;
+            }
+        }
 
         async function fetchBackupsOverview() {
             try {
                 const res = await fetch('/api/backups/overview');
                 if (!res.ok) return;
                 const d = await res.json();
+                cachedBackupOverview = d;
                 cachedBackupPolicy = d.policy || {};
                 const s = d.summary || {};
 
@@ -2793,6 +2938,8 @@
                 const lfiles = d.local_files || [];
                 document.getElementById('bkpLocalCountPill').innerText = `${lfiles.length} archivo${lfiles.length === 1 ? '' : 's'}`;
                 document.getElementById('bkpLocalSizeVal').innerText = `${d.local_total_mb ?? 0} MB`;
+
+                renderRestoreBanner(d.restore_state);
 
                 // Tabla de historial
                 const runs = d.runs || [];
@@ -2844,25 +2991,256 @@
                 if (!lfiles.length) {
                     lfTbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:1.1rem;color:var(--sos-muted);">No hay copias locales almacenadas actualmente en ./backups.</td></tr>';
                 } else {
-                    lfTbody.innerHTML = lfiles.map(f => `
+                    lfTbody.innerHTML = lfiles.map((f, idx) => `
                         <tr>
                             <td><strong>${escHtml(f.db_name)}</strong></td>
                             <td><code>${escHtml(f.filename)}</code> ${f.encrypted ? '<span class="pill pill-version">🔒 age</span>' : ''}</td>
                             <td><strong>${f.size_mb} MB</strong></td>
                             <td style="font-size:0.75rem;">${fmtTs(f.mtime)}</td>
-                            <td style="display:flex;gap:0.4rem;">
+                            <td style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+                                <button type="button" class="btn-secondary" style="min-height:28px;padding:0.2rem 0.65rem;font-size:0.74rem;color:#065f46;border-color:#a7f3d0;" onclick="openRestoreBackupModal(${idx})">♻️ Restaurar</button>
                                 <a class="btn-secondary" style="min-height:28px;padding:0.2rem 0.65rem;font-size:0.74rem;" href="/api/backups/local/${encodeURIComponent(f.db_name)}/${encodeURIComponent(f.filename)}">📥 Descargar</a>
-                                <button class="btn-secondary" style="min-height:28px;padding:0.2rem 0.65rem;font-size:0.74rem;color:#b91c1c;" onclick="deleteLocalBackupUI('${escHtml(f.db_name)}', '${escHtml(f.filename)}')">🗑️</button>
+                                <button type="button" class="btn-secondary" style="min-height:28px;padding:0.2rem 0.65rem;font-size:0.74rem;color:#b91c1c;" onclick="deleteLocalBackupUI('${escHtml(f.db_name)}', '${escHtml(f.filename)}')">🗑️</button>
                             </td>
                         </tr>`).join('');
                 }
 
-                // Si hay respaldos corriendo, refrescar automáticamente cada 4s
+                // Si hay respaldos o restauración corriendo, refrescar automáticamente cada 3s
                 clearTimeout(bkpPollTimer);
-                if ((d.is_locked || s.running_now > 0) && currentTab === 'respaldos') {
-                    bkpPollTimer = setTimeout(fetchBackupsOverview, 4000);
+                const restoreRunning = !!(d.restore_state && d.restore_state.running);
+                if ((d.is_locked || s.running_now > 0 || restoreRunning) && currentTab === 'respaldos') {
+                    bkpPollTimer = setTimeout(fetchBackupsOverview, restoreRunning ? 2500 : 4000);
                 }
             } catch (e) {}
+        }
+
+        function closeUploadBackupModal() {
+            document.getElementById('uploadBackupModal').classList.remove('active');
+        }
+
+        function onUploadDbSelectChange() {
+            const val = document.getElementById('upBkpDbSelect').value;
+            document.getElementById('upBkpCustomDbGroup').style.display = val === '__custom__' ? 'block' : 'none';
+        }
+
+        async function openUploadBackupModal() {
+            if (!cachedBackupOverview) await fetchBackupsOverview();
+            const d = cachedBackupOverview || {};
+            const dbNames = new Set();
+            (d.available_databases || []).forEach(db => { if (db.name) dbNames.add(db.name); });
+            (d.local_files || []).forEach(f => { if (f.db_name) dbNames.add(f.db_name); });
+
+            const sel = document.getElementById('upBkpDbSelect');
+            const opts = [...dbNames].sort().map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`);
+            opts.push('<option value="__custom__">➕ Otra (escribir nombre de carpeta/BD)...</option>');
+            sel.innerHTML = opts.join('');
+            if (!dbNames.size) sel.value = '__custom__';
+            onUploadDbSelectChange();
+
+            document.getElementById('upBkpCustomDb').value = '';
+            document.getElementById('upBkpFile').value = '';
+            document.getElementById('upBkpFileMeta').innerText = '';
+            document.getElementById('upBkpOverwrite').checked = false;
+            document.getElementById('upBkpMasterPass').value = '';
+            document.getElementById('upBkpProgressWrap').style.display = 'none';
+            document.getElementById('upBkpProgressBar').style.width = '0%';
+            document.getElementById('upBkpFeedback').style.display = 'none';
+            document.getElementById('upBkpSubmitBtn').disabled = false;
+            document.getElementById('uploadBackupModal').classList.add('active');
+        }
+
+        document.addEventListener('change', (ev) => {
+            if (ev.target && ev.target.id === 'upBkpFile') {
+                const f = ev.target.files && ev.target.files[0];
+                const meta = document.getElementById('upBkpFileMeta');
+                if (f && meta) {
+                    meta.innerText = `Seleccionado: ${f.name} (${(f.size / (1024 * 1024)).toFixed(2)} MB)`;
+                } else if (meta) {
+                    meta.innerText = '';
+                }
+            }
+        });
+
+        function submitUploadBackupUI() {
+            const fb = document.getElementById('upBkpFeedback');
+            const selVal = document.getElementById('upBkpDbSelect').value;
+            const dbName = selVal === '__custom__' ? document.getElementById('upBkpCustomDb').value.trim() : selVal;
+            const fileInput = document.getElementById('upBkpFile');
+            const file = fileInput.files && fileInput.files[0];
+            const pw = document.getElementById('upBkpMasterPass').value;
+
+            const showFb = (ok, msg) => {
+                fb.style.display = 'block';
+                fb.style.background = ok ? '#ecfdf5' : '#fef2f2';
+                fb.style.color = ok ? '#065f46' : '#991b1b';
+                fb.innerText = msg;
+            };
+
+            if (!dbName) return showFb(false, 'Indique el nombre de la base de datos o carpeta destino.');
+            if (!file) return showFb(false, 'Seleccione un archivo de respaldo desde su PC.');
+            if (!pw) return showFb(false, 'Ingrese la clave maestra del panel.');
+
+            const fd = new FormData();
+            fd.append('db_name', dbName);
+            fd.append('admin_password', pw);
+            fd.append('overwrite', document.getElementById('upBkpOverwrite').checked ? 'true' : 'false');
+            fd.append('file', file);
+
+            const btn = document.getElementById('upBkpSubmitBtn');
+            const pWrap = document.getElementById('upBkpProgressWrap');
+            const pBar = document.getElementById('upBkpProgressBar');
+            const pPct = document.getElementById('upBkpProgressPct');
+            const pLbl = document.getElementById('upBkpProgressLabel');
+
+            btn.disabled = true;
+            fb.style.display = 'none';
+            pWrap.style.display = 'block';
+            pBar.style.width = '0%';
+            pPct.innerText = '0%';
+            pLbl.innerText = `Subiendo ${file.name}...`;
+
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', '/api/backups/local/upload', true);
+            xhr.upload.onprogress = (e) => {
+                if (e.lengthComputable) {
+                    const pct = Math.min(100, Math.round((e.loaded / e.total) * 100));
+                    pBar.style.width = pct + '%';
+                    pPct.innerText = pct + '%';
+                    const loadedMb = (e.loaded / (1024 * 1024)).toFixed(1);
+                    const totalMb = (e.total / (1024 * 1024)).toFixed(1);
+                    pLbl.innerText = pct < 100 ? `Subiendo ${loadedMb} / ${totalMb} MB...` : 'Validando archivo y calculando SHA-256...';
+                }
+            };
+            xhr.onload = async () => {
+                btn.disabled = false;
+                let data = {};
+                try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+                if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
+                    pBar.style.width = '100%';
+                    pPct.innerText = '100%';
+                    showFb(true, data.message || 'Backup subido correctamente.');
+                    await fetchBackupsOverview();
+                    setTimeout(() => closeUploadBackupModal(), 1100);
+                } else {
+                    showFb(false, data.detail || data.message || `Error subiendo archivo (HTTP ${xhr.status}).`);
+                }
+            };
+            xhr.onerror = () => {
+                btn.disabled = false;
+                showFb(false, 'Error de red durante la subida. Verifique el tamaño máximo permitido o su conexión.');
+            };
+            xhr.send(fd);
+        }
+
+        function closeRestoreBackupModal() {
+            document.getElementById('restoreBackupModal').classList.remove('active');
+        }
+
+        function onRestoreOverwriteToggle() {
+            const checked = document.getElementById('rsOverwrite').checked;
+            document.getElementById('rsConfirmWrap').style.display = checked ? 'block' : 'none';
+            if (!checked) document.getElementById('rsConfirmTargetDb').value = '';
+        }
+
+        function openRestoreBackupModal(fileIdx) {
+            const d = cachedBackupOverview || {};
+            const f = (d.local_files || [])[fileIdx];
+            if (!f) return;
+
+            document.getElementById('rsSourceDb').value = f.db_name;
+            document.getElementById('rsSourceFilename').value = f.filename;
+            document.getElementById('rsSourceEncrypted').value = f.encrypted ? '1' : '0';
+            document.getElementById('rsSourceLabel').innerText = `${f.db_name}/${f.filename}`;
+            document.getElementById('rsSourceMeta').innerText = `Tamaño: ${f.size_mb} MB • Formato: ${(f.format || 'archivo').toUpperCase()}${f.encrypted ? ' • Cifrado age 🔒' : ''}`;
+            document.getElementById('rsTargetDb').value = f.db_name;
+
+            // Instancias PostgreSQL
+            const pgSel = document.getElementById('rsPgContainer');
+            const pgs = d.postgres_instances || [];
+            pgSel.innerHTML = (pgs.length ? pgs : ['']).map(p => `<option value="${escHtml(p)}">${escHtml(p || 'Automático')}</option>`).join('');
+
+            // Contenedores Odoo
+            const odooSel = document.getElementById('rsOdooContainer');
+            const odoos = d.odoo_containers || [];
+            odooSel.innerHTML = ['<option value="">Auto-detectar contenedor Odoo</option>']
+                .concat(odoos.map(c => `<option value="${escHtml(c)}">${escHtml(c)}</option>`))
+                .join('');
+
+            const isZip = (f.format === 'zip') || f.filename.toLowerCase().endsWith('.zip') || f.filename.toLowerCase().endsWith('.zip.age');
+            document.getElementById('rsFilestoreBox').style.display = isZip ? 'flex' : 'none';
+            document.getElementById('rsRestoreFilestore').checked = isZip;
+
+            document.getElementById('rsOverwrite').checked = false;
+            onRestoreOverwriteToggle();
+            document.getElementById('rsNeutralize').checked = false;
+            document.getElementById('rsAgeKeyGroup').style.display = f.encrypted ? 'block' : 'none';
+            document.getElementById('rsAgePrivateKey').value = '';
+            document.getElementById('rsMasterPass').value = '';
+            document.getElementById('rsFeedback').style.display = 'none';
+            document.getElementById('rsSubmitBtn').disabled = false;
+
+            document.getElementById('restoreBackupModal').classList.add('active');
+        }
+
+        async function submitRestoreBackupUI(btn) {
+            const fb = document.getElementById('rsFeedback');
+            const showFb = (ok, msg) => {
+                fb.style.display = 'block';
+                fb.style.background = ok ? '#ecfdf5' : '#fef2f2';
+                fb.style.color = ok ? '#065f46' : '#991b1b';
+                fb.innerText = msg;
+            };
+
+            const source_db = document.getElementById('rsSourceDb').value;
+            const filename = document.getElementById('rsSourceFilename').value;
+            const target_db = document.getElementById('rsTargetDb').value.trim();
+            const pg_container = document.getElementById('rsPgContainer').value;
+            const overwrite = document.getElementById('rsOverwrite').checked;
+            const confirm_target_db = document.getElementById('rsConfirmTargetDb').value.trim();
+            const restore_filestore = document.getElementById('rsRestoreFilestore').checked;
+            const odoo_container = document.getElementById('rsOdooContainer').value;
+            const neutralize = document.getElementById('rsNeutralize').checked;
+            const isEnc = document.getElementById('rsSourceEncrypted').value === '1';
+            const age_private_key = document.getElementById('rsAgePrivateKey').value.trim();
+            const admin_password = document.getElementById('rsMasterPass').value;
+
+            if (!target_db) return showFb(false, 'Ingrese el nombre de la base de datos destino.');
+            if (overwrite && confirm_target_db !== target_db) return showFb(false, `Debe escribir exactamente "${target_db}" para confirmar la sobreescritura.`);
+            if (isEnc && !age_private_key) return showFb(false, 'Ingrese la llave privada age para descifrar este backup.');
+            if (!admin_password) return showFb(false, 'Ingrese la clave maestra del panel.');
+
+            btn.disabled = true;
+            fb.style.display = 'none';
+            try {
+                const res = await fetch('/api/backups/local/restore', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        source_db,
+                        filename,
+                        target_db,
+                        pg_container,
+                        overwrite,
+                        confirm_target_db,
+                        restore_filestore,
+                        odoo_container,
+                        neutralize,
+                        age_private_key,
+                        admin_password,
+                    }),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) {
+                    showFb(false, data.message || data.detail || 'No se pudo iniciar la restauración.');
+                    return;
+                }
+                closeRestoreBackupModal();
+                await fetchBackupsOverview();
+            } catch (err) {
+                showFb(false, 'Error de conexión al iniciar la restauración.');
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         async function triggerManagedBackupNow(btn) {
